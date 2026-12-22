@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Enterprise Incident Response · Incident Command Center</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3Z" fill="#3b82f6"/><path d="m8.5 12 2.4 2.4 4.8-4.9" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <div>
+        <h1>Enterprise Incident Response</h1>
+        <p>Incident Command Center · AI Incident Copilot</p>
+      </div>
+    </div>
+    <button type="button" id="new-chat" class="btn outline">+ New<span class="wide">&nbsp;incident</span></button>
+  </header>
+
+  <div id="banner" class="banner" role="alert" hidden></div>
+
+  <nav class="tabs" aria-label="Sections">
+    <button type="button" data-tab="chat" class="active">Chat</button>
+    <button type="button" data-tab="library">Files &amp; History</button>
+    <button type="button" data-tab="evidence">Evidence</button>
+  </nav>
+
+  <main class="layout" id="layout" data-active="chat">
+    <aside class="panel library">
+      <section>
+        <h2>Upload Runbooks / SOPs</h2>
+        <label class="dropzone" id="dropzone">
+          <input type="file" id="file-input" multiple accept=".pdf,.txt,.md,.docx">
+          <strong>Choose files</strong>
+          <span>or drop them here</span>
+          <small id="upload-hint">PDF, TXT, MD, DOCX</small>
+        </label>
+        <ul id="upload-status" class="list upload-status" aria-live="polite"></ul>
+        <h3>Knowledge base</h3>
+        <ul id="documents" class="list"></ul>
+      </section>
+      <section>
+        <h2>Conversation History</h2>
+        <ul id="history" class="list"></ul>
+      </section>
+    </aside>
+
+    <section class="chat" aria-label="Chat with AI Incident Copilot">
+      <div id="messages" class="messages" aria-live="polite"></div>
+      <form id="chat-form" class="composer">
+        <label class="sr-only" for="message">Incident or question</label>
+        <textarea id="message" rows="2" maxlength="8000" placeholder="Describe the incident or ask about a runbook…"></textarea>
+        <button type="submit" id="send" class="btn primary">Investigate</button>
+      </form>
+    </section>
+
+    <aside class="panel evidence-panel">
+      <h2>Grounded Evidence &amp; Sources</h2>
+      <div id="evidence"></div>
+    </aside>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
