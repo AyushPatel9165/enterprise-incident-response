@@ -287,6 +287,7 @@ async function send(text) {
   ui.send.disabled = true;
   ui.input.value = "";
   const currentView = view;
+  const sentThread = threadId;
   scrollToMessage(addMessage("user", message));
   const pending = addPending();
   try {
@@ -301,14 +302,16 @@ async function send(text) {
       writeStorage("eir-thread", threadId);
       scrollToMessage(addMessage("assistant", reply.answer, reply));
       showEvidence(reply);
+    } else if (threadId === reply.thread_id) {
+      openConversation(threadId); // switched away and back while it was running
     }
     loadHistory();
   } catch (error) {
     pending.stop();
-    if (currentView === view) {
+    if (currentView === view || (sentThread && threadId === sentThread)) {
       addMessage("error", error.message).querySelector(".who").textContent = "Error";
       ui.messages.scrollTo({ top: ui.messages.scrollHeight });
-      ui.input.value = message;
+      if (!ui.input.value) ui.input.value = message;
     }
   } finally {
     busy = false;
@@ -322,8 +325,8 @@ function resetEvidence() {
   ui.evidence.replaceChildren(el("p", { class: "muted", text: "Evidence, sources and quality checks for an answer appear here." }));
 }
 
-function checkRow(label, value) {
-  const [cls, text] = value === true ? ["ok", "Passed"] : value === false ? ["bad", "Failed"] : ["", "Not needed"];
+function checkRow(label, value, empty = "Not needed") {
+  const [cls, text] = value === true ? ["ok", "Passed"] : value === false ? ["bad", "Failed"] : ["", empty];
   return el("div", { class: "check" }, el("span", { text: label }), el("span", { class: `chip ${cls}`, text }));
 }
 
@@ -346,7 +349,9 @@ function showEvidence(details, highlight, focus) {
     el("span", { class: `chip ${details.evidence_source}`, text: SOURCE_LABELS[details.evidence_source] }),
     el("div", { class: "checks" },
       checkRow("IsSUP · supported by evidence", details.checks.supported),
-      checkRow("IsUSE · useful and actionable", details.checks.useful)),
+      // IsUSE does not run when IsSUP still fails after the last revision.
+      checkRow("IsUSE · useful and actionable", details.checks.useful,
+        details.checks.supported === false ? "Not reached" : "Not needed")),
     el("p", { class: "muted", text: `Query rewrites: ${details.checks.retries} · Answer revisions: ${details.checks.revisions}` }),
     el("h3", { text: "Sources" }),
     sources,
