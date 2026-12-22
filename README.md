@@ -131,3 +131,4 @@ sample_docs/       demo runbook, SOP and postmortem
 
 ## Limitations
 - Scanned or image-only PDFs are not supported (no OCR).
+- Files that need a password to open are not supported. PDFs that only restrict printing or copying work.
