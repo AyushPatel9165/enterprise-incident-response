@@ -37,6 +37,8 @@ LangGraph · OpenAI (`gpt-5.4-mini`, `text-embedding-3-large`) · Pinecone · Ta
 Tested with Python 3.13, 3.14 and 3.15.
 
 ```bash
+git clone https://github.com/AyushPatel9165/enterprise-incident-response.git
+cd enterprise-incident-response
 python -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
@@ -78,29 +80,24 @@ Write values without quotes: Docker's `--env-file` treats quotes as part of the 
 Interactive API docs are at `/docs`.
 
 ## Docker
+Every push to `main` builds the image with GitHub Actions (`.github/workflows/docker.yml`), checks that the container starts, and publishes `ghcr.io/ayushpatel9165/enterprise-incident-response:latest`.
+
 ```bash
-docker build -t enterprise-incident-response .
 docker run -d --name eir --restart unless-stopped --env-file .env \
-  -p 80:8000 -v eir-data:/srv/data enterprise-incident-response
+  -p 80:8000 -v eir-data:/srv/data ghcr.io/ayushpatel9165/enterprise-incident-response
 ```
+To build it yourself instead: `docker build -t enterprise-incident-response .`
+
 The `eir-data` volume keeps memory and audit logs across restarts.
 
 ## Deploy on DigitalOcean
 > **Security:** the design has no login. Anyone who can reach the app can use your API credit and read conversations. Allow only your IP or VPN with a DigitalOcean Cloud Firewall.
 
 1. Create a Droplet from the **Docker on Ubuntu** Marketplace image.
-2. Build and push the image from your computer:
-   ```bash
-   docker login
-   docker build --platform linux/amd64 -t YOUR_USER/enterprise-incident-response .
-   docker push YOUR_USER/enterprise-incident-response
-   ```
-3. On the Droplet, create `.env` (`nano .env`, same names as `.env.example`), then run:
-   ```bash
-   docker run -d --name eir --restart unless-stopped --env-file .env \
-     -p 80:8000 -v eir-data:/srv/data YOUR_USER/enterprise-incident-response
-   ```
-4. Open `http://DROPLET_IP`. The Droplet has its own database, so upload your documents there too; with the same Pinecone index, files with the same name replace the earlier copies.
+2. On the Droplet, create `.env` (`nano .env`, same names as `.env.example`), then run the `docker run` command from the Docker section.
+3. Open `http://DROPLET_IP`. The Droplet has its own database, so upload your documents there too; with the same Pinecone index, files with the same name replace the earlier copies.
+
+After editing `.env`, or to update to a newer image: `docker pull ghcr.io/ayushpatel9165/enterprise-incident-response`, then `docker rm -f eir`, then run the same command again (`docker restart` does not reload `.env`).
 
 ### HTTPS on port 443
 Point a domain at the Droplet and keep port 80 open to the internet while certbot runs.
@@ -113,7 +110,7 @@ mkdir -p ~/certs
 sudo cp -L /etc/letsencrypt/live/your-domain.com/{fullchain,privkey}.pem ~/certs/
 sudo chown 10001 ~/certs/*.pem
 docker run -d --name eir --restart unless-stopped --env-file .env \
-  -v eir-data:/srv/data -v ~/certs:/certs:ro -p 443:8443 YOUR_USER/enterprise-incident-response \
+  -v eir-data:/srv/data -v ~/certs:/certs:ro -p 443:8443 ghcr.io/ayushpatel9165/enterprise-incident-response \
   uvicorn app.main:app --host 0.0.0.0 --port 8443 \
   --ssl-keyfile /certs/privkey.pem --ssl-certfile /certs/fullchain.pem
 ```
@@ -129,6 +126,7 @@ app/services.py    OpenAI, Pinecone and Tavily calls
 app/config.py      settings
 static/            Incident Command Center UI
 sample_docs/       demo runbook, SOP and postmortem
+.github/workflows/ build the Docker image, check it starts, push it
 ```
 
 ## Limitations
