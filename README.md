@@ -29,9 +29,15 @@ Question
 ```
 
 ## Tech stack
-LangGraph · OpenAI (`gpt-5.4-mini`, `text-embedding-3-large`) · Pinecone · Tavily · FastAPI · HTML, CSS, JavaScript · SQLite · Docker
+LangGraph · Google Gemini (`gemini-3.5-flash-lite`, `gemini-embedding-2`) · Pinecone · Tavily · FastAPI · HTML, CSS, JavaScript · SQLite · Docker
 
-> The original design names GPT-5 Mini, which OpenAI [shut down on 11 December 2026](https://developers.openai.com/api/docs/deprecations). Set `OPENAI_MODEL` to use a different model.
+> The original design names OpenAI: GPT-5 Mini and `text-embedding-3-large`. This project uses Google Gemini instead, because Gemini has a free tier (and OpenAI [shut down GPT-5 Mini on 11 December 2026](https://developers.openai.com/api/docs/deprecations)). The workflow and the 3,072-dimension embeddings are the same.
+
+## Gemini free tier
+- Create the key at [Google AI Studio](https://aistudio.google.com/apikey); no card is needed.
+- Google [uses free-tier content to improve its products](https://ai.google.dev/gemini-api/docs/pricing), so do not upload real company runbooks or secrets on a free key.
+- Limits are per project and change over time; see yours at [aistudio.google.com/rate-limit](https://aistudio.google.com/rate-limit). In December 2026 they were about 15 requests a minute and 500 a day for the model, and 100 text chunks a minute and 1,000 a day for embeddings.
+- One question makes about 5 model calls, so expect about 3 questions a minute and 100 a day. At the per-minute limit the app waits and carries on; at the daily limit it says so. The daily limit resets at midnight US Pacific time.
 
 ## Run locally
 Tested with Python 3.13, 3.14 and 3.15.
@@ -43,7 +49,7 @@ python -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 cp .env.example .env               # Windows: copy .env.example .env
-# add your OpenAI, Pinecone and Tavily API keys to .env
+# add your Gemini, Pinecone and Tavily API keys to .env
 uvicorn app.main:app
 ```
 
@@ -56,10 +62,10 @@ Write values without quotes: Docker's `--env-file` treats quotes as part of the 
 
 | Variable | Default | Notes |
 |---|---|---|
-| `OPENAI_API_KEY` | | required (the account needs API credit) |
+| `GEMINI_API_KEY` | | required ([Google AI Studio](https://aistudio.google.com/apikey)) |
 | `PINECONE_API_KEY` | | required |
 | `TAVILY_API_KEY` | | needed for web search fallback |
-| `OPENAI_MODEL` | `gpt-5.4-mini` | |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | |
 | `PINECONE_INDEX` | `enterprise-incident-response` | |
 | `PINECONE_CLOUD` / `PINECONE_REGION` | `aws` / `us-east-1` | |
 | `MAX_QUERY_RETRIES` | `2` | query rewrites before web search |
@@ -92,7 +98,7 @@ To build it yourself instead: `docker build -t enterprise-incident-response .`
 The `eir-data` volume keeps memory and audit logs across restarts.
 
 ## Deploy on DigitalOcean
-> **Security:** the design has no login. Anyone who can reach the app can use your API credit and read conversations. With a DigitalOcean Cloud Firewall, allow only your IP or VPN on the port the app uses (80, or 443 with HTTPS). Leave SSH (port 22) reachable, or the [Droplet Console](https://docs.digitalocean.com/products/droplets/how-to/connect-with-console/) stops working.
+> **Security:** the design has no login. Anyone who can reach the app can use up your API limits and read conversations. With a DigitalOcean Cloud Firewall, allow only your IP or VPN on the port the app uses (80, or 443 with HTTPS). Leave SSH (port 22) reachable, or the [Droplet Console](https://docs.digitalocean.com/products/droplets/how-to/connect-with-console/) stops working.
 
 1. Create a Droplet from the **Docker on Ubuntu** Marketplace image.
 2. On the Droplet, create `.env` (`nano .env`, same names as `.env.example`), then run the `docker run` command from the Docker section.
@@ -128,7 +134,7 @@ app/main.py        FastAPI: chat, upload, documents, history, audit APIs
 app/graph.py       LangGraph Self-RAG workflow
 app/ingestion.py   load → chunk (1,000 / 200) → embed → Pinecone
 app/memory.py      SQLite: checkpoints, documents, audit log
-app/services.py    OpenAI, Pinecone and Tavily calls
+app/services.py    Gemini, Pinecone and Tavily calls
 app/config.py      settings
 static/            Incident Command Center UI
 sample_docs/       demo runbook, SOP and postmortem

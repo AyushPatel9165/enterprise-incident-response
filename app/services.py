@@ -1,15 +1,19 @@
-"""The only external services the app uses: OpenAI, Pinecone and Tavily."""
+"""The only external services the app uses: Google Gemini, Pinecone and Tavily."""
+import logging
 import threading
 import time
 from functools import lru_cache
 
-from openai import OpenAI
+from google import genai
+from google.genai import errors, types
 from pinecone import Pinecone, ServerlessSpec
 from pinecone.errors.exceptions import ConflictError
 from pydantic import BaseModel
 from tavily import TavilyClient
 
 from app import config
+
+logger = logging.getLogger(__name__)
 
 
 class MissingKeyError(RuntimeError):
@@ -18,47 +22,135 @@ class MissingKeyError(RuntimeError):
         self.name = name
 
 
+class GeminiError(RuntimeError):
+    """Gemini could not answer; the message is Google's own explanation."""
+
+
+class GeminiLimitError(GeminiError):
+    """Gemini's usage limit is reached and a short wait did not clear it."""
+
+
 def _require(value: str, name: str) -> str:
     if not value:
         raise MissingKeyError(name)
     return value
 
 
-# --- OpenAI -----------------------------------------------------------------
+# --- Gemini -----------------------------------------------------------------
+
+_client_lock = threading.Lock()
+
 
 @lru_cache(maxsize=1)
-def openai_client() -> OpenAI:
-    return OpenAI(api_key=_require(config.OPENAI_API_KEY, "OPENAI_API_KEY"), timeout=90, max_retries=2)
+def _connect_gemini() -> genai.Client:
+    # The SDK retries server errors. Rate limits (429) are handled by _gemini, which waits as long
+    # as Google asks: the SDK's own back-off is too short for a per-minute limit.
+    retry = types.HttpRetryOptions(attempts=3, http_status_codes=[408, 500, 502, 503, 504])
+    return genai.Client(
+        api_key=_require(config.GEMINI_API_KEY, "GEMINI_API_KEY"),
+        http_options=types.HttpOptions(timeout=90_000, retry_options=retry),  # milliseconds
+    )
+
+
+def gemini_client() -> genai.Client:
+    # Only one client may ever be built: a spare one closes its connection when it is discarded,
+    # which breaks the request that is using it.
+    with _client_lock:
+        return _connect_gemini()
+
+
+def _quota(error: errors.APIError) -> tuple[float, bool]:
+    """From a 429 response: seconds Google asks us to wait, and whether a daily limit is used up."""
+    wait, daily = 60.0, False
+    body = error.details if isinstance(error.details, dict) else {}
+    for detail in body.get("error", {}).get("details", []):
+        if "retryDelay" in detail:
+            wait = float(detail["retryDelay"].rstrip("s"))
+        daily = daily or any("PerDay" in v.get("quotaId", "") for v in detail.get("violations", []))
+    return wait, daily
+
+
+def _gemini(request):
+    """Run one Gemini request, waiting out the free tier's per-minute limit."""
+    for attempt in range(1, 5):
+        try:
+            return request()
+        except errors.APIError as error:
+            if error.code != 429:
+                raise GeminiError(f"{error.code} {error.message}") from error
+            wait, daily = _quota(error)
+            logger.warning("Gemini limit reached: %s", error.message)  # names the quota and its size
+            if daily:
+                raise GeminiLimitError(
+                    "Gemini's free daily limit is used up. It resets at midnight US Pacific time "
+                    "(early afternoon in India)."
+                ) from error
+            if attempt == 4 or wait > 65:
+                raise GeminiLimitError("Gemini's free limit is still full. Wait a minute and try again.") from error
+            logger.warning("Waiting %.0f s for the Gemini limit to clear", wait)
+            time.sleep(wait + 1)
+
+
+def _generate(instructions: str, prompt: str, **settings) -> types.GenerateContentResponse:
+    options = types.GenerateContentConfig(
+        system_instruction=instructions,
+        store=False,  # keep requests out of Google's API logs
+        automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),  # no tools are used
+        **settings,
+    )
+    return _gemini(
+        lambda: gemini_client().models.generate_content(model=config.GEMINI_MODEL, contents=prompt, config=options)
+    )
 
 
 def generate_text(instructions: str, prompt: str) -> str:
-    response = openai_client().responses.create(
-        model=config.OPENAI_MODEL, instructions=instructions, input=prompt, store=False
-    )
-    return response.output_text.strip()
+    return (_generate(instructions, prompt).text or "").strip()
 
 
 def generate_structured(instructions: str, prompt: str, schema: type[BaseModel]):
-    response = openai_client().responses.parse(
-        model=config.OPENAI_MODEL,
-        instructions=instructions,
-        input=prompt,
-        text_format=schema,
-        store=False,
-    )
-    if response.output_parsed is None:
-        raise RuntimeError(f"The model returned no {schema.__name__} result.")
-    return response.output_parsed
+    response = _generate(instructions, prompt, response_mime_type="application/json", response_schema=schema)
+    if response.parsed is None:
+        raise GeminiError(f"The model returned no {schema.__name__} result.")
+    return response.parsed
 
 
-def embed_texts(texts: list[str]) -> list[list[float]]:
+def _batches(texts: list[str], max_texts: int = 100, max_chars: int = 20_000):
+    """Keep each request within 100 texts and well under the free 30,000 tokens a minute."""
+    batch, size = [], 0
+    for text in texts:
+        if batch and (len(batch) == max_texts or size + len(text) > max_chars):
+            yield batch
+            batch, size = [], 0
+        batch.append(text)
+        size += len(text)
+    if batch:
+        yield batch
+
+
+def _embed(texts: list[str]) -> list[list[float]]:
+    options = types.EmbedContentConfig(output_dimensionality=config.EMBEDDING_DIMENSIONS)
     vectors: list[list[float]] = []
-    for start in range(0, len(texts), 100):
-        response = openai_client().embeddings.create(
-            model=config.EMBEDDING_MODEL, input=texts[start : start + 100]
+    for batch in _batches(texts):
+        # One Content per text: given plain strings, gemini-embedding-2 returns one combined vector.
+        contents = [types.Content(parts=[types.Part(text=text)]) for text in batch]
+        response = _gemini(
+            lambda: gemini_client().models.embed_content(
+                model=config.EMBEDDING_MODEL, contents=contents, config=options
+            )
         )
-        vectors.extend(item.embedding for item in response.data)
+        if len(response.embeddings) != len(batch):
+            raise GeminiError(f"Expected {len(batch)} embeddings, got {len(response.embeddings)}.")
+        vectors.extend(item.values for item in response.embeddings)
     return vectors
+
+
+# gemini-embedding-2 takes the retrieval task as a text prefix.
+def embed_documents(title: str, texts: list[str]) -> list[list[float]]:
+    return _embed([f"title: {title} | text: {text}" for text in texts])
+
+
+def embed_query(query: str) -> list[float]:
+    return _embed([f"task: question answering | query: {query}"])[0]
 
 
 # --- Pinecone ---------------------------------------------------------------
@@ -106,7 +198,7 @@ def delete_chunks(ids: list[str]) -> None:
 
 def search_runbooks(query: str) -> list[dict]:
     result = pinecone_index().query(
-        vector=embed_texts([query])[0],
+        vector=embed_query(query),
         top_k=config.TOP_K,
         namespace=config.PINECONE_NAMESPACE,
         include_metadata=True,

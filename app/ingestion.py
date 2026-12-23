@@ -91,7 +91,7 @@ def ingest_document(filename: str, data: bytes, store: Store) -> dict:
 
     chunks = split_text(text)
     doc_id = hashlib.sha256(filename.lower().encode()).hexdigest()[:20]
-    embeddings = services.embed_texts(chunks)
+    embeddings = services.embed_documents(filename, chunks)
     uploaded_at = now()
     records = [
         {

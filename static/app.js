@@ -377,7 +377,7 @@ async function loadDocuments() {
     ui.uploadHint.textContent = `PDF, TXT, MD, DOCX · max ${data.max_upload_mb} MB each`;
     ui.banner.hidden = data.missing_keys.length === 0;
     ui.banner.textContent = data.missing_keys.length
-      ? `Setup needed: ${data.missing_keys.join(", ")} missing. Add to .env and restart. OpenAI and Pinecone are required for chat and upload; Tavily is used for web fallback.`
+      ? `Setup needed: ${data.missing_keys.join(", ")} missing. Add to .env and restart. Gemini and Pinecone are required for chat and upload; Tavily is used for web fallback.`
       : "";
     ui.documents.replaceChildren(...(data.documents.length
       ? data.documents.map((doc) => el("li", {},

@@ -12,14 +12,14 @@ def _env(name: str, default: str = "") -> str:
     return os.getenv(name, "").strip() or default
 
 
-OPENAI_API_KEY = _env("OPENAI_API_KEY")
+GEMINI_API_KEY = _env("GEMINI_API_KEY")
 PINECONE_API_KEY = _env("PINECONE_API_KEY")
 TAVILY_API_KEY = _env("TAVILY_API_KEY")
 
-# The architecture names GPT-5 Mini, which OpenAI shut down on 11 Dec 2026.
-# gpt-5.4-mini is the default; set OPENAI_MODEL to use another model.
-OPENAI_MODEL = _env("OPENAI_MODEL", "gpt-5.4-mini")
-EMBEDDING_MODEL = "text-embedding-3-large"
+# The architecture names OpenAI (GPT-5 Mini and text-embedding-3-large). Google Gemini replaces it
+# because it has a free tier; gemini-embedding-2 also returns 3,072 dimensions.
+GEMINI_MODEL = _env("GEMINI_MODEL", "gemini-3.5-flash-lite")
+EMBEDDING_MODEL = "gemini-embedding-2"
 EMBEDDING_DIMENSIONS = 3072
 
 PINECONE_INDEX = _env("PINECONE_INDEX", "enterprise-incident-response")
@@ -40,7 +40,7 @@ DATABASE_PATH = DATA_DIR / "incident_response.db"
 
 def missing_keys() -> list[str]:
     keys = {
-        "OPENAI_API_KEY": OPENAI_API_KEY,
+        "GEMINI_API_KEY": GEMINI_API_KEY,
         "PINECONE_API_KEY": PINECONE_API_KEY,
         "TAVILY_API_KEY": TAVILY_API_KEY,
     }

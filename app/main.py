@@ -50,6 +50,9 @@ def chat(request: ChatRequest):
     except services.MissingKeyError as error:
         store.log("chat_failed", thread_id, message, details={"error": str(error)})
         raise HTTPException(503, str(error))
+    except services.GeminiLimitError as error:
+        store.log("chat_failed", thread_id, message, details={"error": str(error)})
+        raise HTTPException(429, str(error))
     except Exception as error:
         logger.exception("Investigation failed")
         store.log("chat_failed", thread_id, message, details={"error": _error_text(error)})
@@ -67,7 +70,7 @@ def chat(request: ChatRequest):
             **details["checks"],
             "search_queries": details["search_queries"],
             "actions": details["steps"],
-            "model": config.OPENAI_MODEL,
+            "model": config.GEMINI_MODEL,
             "duration_ms": round((time.perf_counter() - started) * 1000),
         },
     )
@@ -95,7 +98,8 @@ def upload(files: list[UploadFile] = File(...)):
         except Exception as error:
             logger.warning("Upload of %s failed: %s", name, error)
             store.log("upload_failed", sources=[{"title": name}], details={"error": _error_text(error)})
-            message = str(error) if isinstance(error, ValueError) else _error_text(error)
+            readable = isinstance(error, (ValueError, services.GeminiLimitError))
+            message = str(error) if readable else _error_text(error)
             results.append({"filename": name, "status": "failed", "error": message})
     return {"results": results}
 

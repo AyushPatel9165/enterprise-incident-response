@@ -293,6 +293,8 @@ def generate(state: IncidentState) -> dict:
             f"Write a better answer that fixes these problems:\n{state['feedback']}"
         )
     answer = services.generate_text(instructions, prompt)
+    if not answer:
+        raise RuntimeError("The model returned an empty answer.")
     label = f"Regenerate answer (revision {state['revisions']})" if state["revisions"] else "Generate answer"
     return {"answer": answer, "steps": _step(state, label)}
 
