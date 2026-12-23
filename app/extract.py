@@ -114,8 +114,64 @@ def _table(table) -> Iterator[str]:
             yield " | ".join(texts)
 
 
+DOCX_HEADER_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"
+DOCX_FOOTER_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"
+DOCX_NOTE_TYPES = (
+    ("application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml", qn("w:footnote")),
+    ("application/vnd.openxmlformats-officedocument.wordprocessingml.endnotes+xml", qn("w:endnote")),
+    ("application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml", qn("w:comment")),
+)
+SKIPPED_NOTE_TYPES = {"separator", "continuationSeparator", "continuationNotice"}
+
+
+def _docx_parts(document, content_type: str) -> list:
+    parts = [part for part in document.part.package.parts if part.content_type == content_type]
+    return sorted(parts, key=lambda part: str(part.partname))
+
+
+def _part_root(part):
+    from docx.oxml import parse_xml
+
+    if hasattr(part, "element"):
+        return part.element
+    return parse_xml(part.blob)
+
+
+def _unique_section_blocks(parts: list) -> Iterator[str]:
+    """Yield non-empty text blocks from headers/footers, skipping duplicate linked copies."""
+    seen: set[str] = set()
+    for part in parts:
+        text = "\n".join(piece for piece in limit_text(_blocks(_part_root(part))) if piece.strip())
+        if text and text not in seen:
+            seen.add(text)
+            yield text
+
+
+def _note_blocks(document) -> Iterator[str]:
+    """Yield text from footnotes, endnotes and comments, skipping Word's separator stubs."""
+    for content_type, entry_tag in DOCX_NOTE_TYPES:
+        for part in _docx_parts(document, content_type):
+            root = _part_root(part)
+            for entry in root:
+                if entry.tag != entry_tag:
+                    continue
+                if entry.get(qn("w:type")) in SKIPPED_NOTE_TYPES:
+                    continue
+                text = "\n".join(piece for piece in limit_text(_blocks(entry)) if piece.strip())
+                if text:
+                    yield text
+
+
+def _docx_all_blocks(document) -> Iterator[str]:
+    yield from _unique_section_blocks(_docx_parts(document, DOCX_HEADER_TYPE))
+    yield from _blocks(document.element.body)
+    yield from _unique_section_blocks(_docx_parts(document, DOCX_FOOTER_TYPE))
+    yield from _note_blocks(document)
+
+
 def read_docx(data: bytes) -> str:
-    return "\n".join(limit_text(_blocks(DocxDocument(BytesIO(data)).element.body)))
+    document = DocxDocument(BytesIO(data))
+    return "\n".join(limit_text(_docx_all_blocks(document)))
 
 
 def _limit_memory_windows() -> None:

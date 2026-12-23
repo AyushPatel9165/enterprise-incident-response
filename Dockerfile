@@ -26,4 +26,6 @@ RUN useradd --create-home --uid 10001 appuser \
 USER appuser
 
 EXPOSE 8000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD ["python", "-c", "import ssl, urllib.request; args = open('/proc/1/cmdline', 'rb').read().decode(errors='ignore').split('\\0'); port = next((args[i + 1] if a == '--port' and i + 1 < len(args) else a.split('=', 1)[1] for i, a in enumerate(args) if a == '--port' or a.startswith('--port=')), '8000'); https = any(a == '--ssl-certfile' or a.startswith('--ssl-certfile=') for a in args); ctx = ssl._create_unverified_context() if https else None; r = urllib.request.urlopen(f'http{\"s\" if https else \"\"}://127.0.0.1:{port}/', timeout=5, context=ctx); assert r.status == 200"]
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

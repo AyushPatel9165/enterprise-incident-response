@@ -121,6 +121,14 @@ The `eir-data` volume keeps memory and audit logs across restarts.
 ## Deploy on DigitalOcean
 > **Security:** the design has no login. Anyone who can reach the app can use up your API limits, read conversations and add documents. With a DigitalOcean Cloud Firewall, allow only your IP or VPN on the port the app uses (80, or 443 with HTTPS); `ufw` on the Droplet is not enough, because ports published by Docker bypass it. Leave SSH (port 22) reachable, or the [Droplet Console](https://docs.digitalocean.com/products/droplets/how-to/connect-with-console/) stops working.
 
+Quick script from your computer (preserves any existing `.env` on the Droplet on re-runs):
+```bash
+./deploy.sh DROPLET_IP                  # HTTP on port 80
+./deploy.sh DROPLET_IP https            # HTTPS on port 443 (Let's Encrypt IP cert, auto-renewed)
+./deploy.sh DROPLET_IP your-domain.com  # HTTPS on port 443 (Let's Encrypt domain cert, auto-renewed)
+```
+
+Or run manually on the Droplet:
 1. Create a Droplet from the **Docker on Ubuntu** Marketplace image.
 2. On the Droplet, create `.env` (`nano .env`, same names as `.env.example`), check the keys with `docker run --rm --env-file .env ghcr.io/ayushpatel9165/enterprise-incident-response python -m app.check_keys`, then run the `docker run` command from the Docker section. To test everything there end to end (optional): `docker run --rm --env-file .env -v eir-data:/srv/data ghcr.io/ayushpatel9165/enterprise-incident-response python -m app.live_test`.
 3. Open `http://DROPLET_IP`. The Droplet has its own database, so upload your documents there too; with the same Pinecone index, files with the same name replace the earlier copies.
@@ -164,6 +172,8 @@ app/live_test.py   end-to-end test with the real services
 app/config.py      settings
 static/            Incident Command Center UI
 sample_docs/       demo runbook, SOP and postmortem
+deploy.sh          DigitalOcean Droplet deploy script (HTTP/HTTPS + auto-renew)
+TESTING_GUIDE.md   end-to-end testing checklist
 .github/workflows/ build the Docker image, check it starts, push it
 ```
 
@@ -171,5 +181,4 @@ sample_docs/       demo runbook, SOP and postmortem
 - Scanned or image-only PDFs are not supported (no OCR).
 - Documents over 1,000,000 characters must be split.
 - Files that need a password to open are not supported. PDFs that only restrict printing or copying work.
-- From DOCX files, headers, footers, footnotes and comments are not read.
 - With `WEB_CONCURRENCY` above 1, two messages sent to the same conversation at the same moment can overwrite each other.
