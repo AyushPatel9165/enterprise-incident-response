@@ -1,28 +1,53 @@
 """FastAPI backend: the five APIs from the architecture, plus the web UI."""
 import logging
 import time
+import unicodedata
 import uuid
 from pathlib import Path
 
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse
+import anyio
+from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from app import config, ingestion, security, services
 from app.graph import build_graph, investigate, thread_config
-from app.memory import Store
+from app.memory import KeyedLocks, Store
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+class _HideKeys(logging.Formatter):
+    """Log lines and tracebacks can carry a service's error message: keep the keys out of them."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        return config.redact(super().format(record))
+
+
+_log_handler = logging.StreamHandler()
+_log_handler.setFormatter(_HideKeys("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+logging.basicConfig(level=logging.INFO, handlers=[_log_handler])
 logger = logging.getLogger("incident_response")
 
 STATIC_DIR = config.BASE_DIR / "static"
 store = Store(config.DATABASE_PATH)
 graph = build_graph(store.checkpointer)
 
+# Chats and uploads spend seconds waiting for Gemini. With their own allowance of threads, however many
+# of them arrive, the page, the history and the documents list still load.
+SLOW_REQUESTS = anyio.CapacityLimiter(16)
+one_question_at_a_time = KeyedLocks()  # per conversation: questions sent together would overwrite each other
+
 app = FastAPI(title="Enterprise Incident Response", version="1.0.0")
 app.add_middleware(security.SecurityMiddleware)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(request: Request, error: RequestValidationError):
+    # FastAPI's default reply repeats the whole input, and a broken character in it crashes the reply.
+    detail = [{key: item[key] for key in ("type", "loc", "msg") if key in item} for item in error.errors()]
+    return JSONResponse({"detail": detail}, status_code=422)
 
 
 @app.get("/", include_in_schema=False)
@@ -36,18 +61,23 @@ class ChatRequest(BaseModel):
 
 
 def _error_text(error: Exception) -> str:
-    return f"{type(error).__name__}: {str(error)[:300]}"
+    return f"{type(error).__name__}: {config.redact(str(error))[:300]}"
 
 
 @app.post("/api/chat")
-def chat(request: ChatRequest):
+async def chat(request: ChatRequest):
+    return await anyio.to_thread.run_sync(_investigate, request, limiter=SLOW_REQUESTS)
+
+
+def _investigate(request: ChatRequest) -> dict:
     message = request.message.strip()
     if not message:
         raise HTTPException(422, "Message is empty.")
     thread_id = request.thread_id or uuid.uuid4().hex
     started = time.perf_counter()
     try:
-        reply = investigate(graph, message, thread_id)
+        with one_question_at_a_time(thread_id):
+            reply = investigate(graph, message, thread_id)
     except services.MissingKeyError as error:
         store.log("chat_failed", thread_id, message, details={"error": str(error)})
         raise HTTPException(503, str(error))
@@ -78,14 +108,24 @@ def chat(request: ChatRequest):
     return {"thread_id": thread_id, "answer": reply.content, **details}
 
 
+def _file_name(sent: str) -> str:
+    """The file's own name, without folders, control characters or broken Unicode."""
+    name = Path(services.fix_unicode(sent).replace("\\", "/")).name
+    return "".join(character for character in name if unicodedata.category(character) != "Cc")
+
+
 @app.post("/api/upload")
-def upload(files: list[UploadFile] = File(...)):
+async def upload(files: list[UploadFile] = File(...)):
+    return await anyio.to_thread.run_sync(_ingest, files, limiter=SLOW_REQUESTS)
+
+
+def _ingest(files: list[UploadFile]) -> dict:
     if len(files) > security.MAX_FILES_PER_UPLOAD:
         raise HTTPException(413, f"Upload at most {security.MAX_FILES_PER_UPLOAD} files at a time.")
     limit = config.MAX_UPLOAD_MB * 1024 * 1024
     results = []
     for file in files:
-        name = Path(file.filename or "").name
+        name = _file_name(file.filename or "")
         try:
             if Path(name).suffix.lower() not in ingestion.SUPPORTED_EXTENSIONS:
                 raise ValueError("Unsupported file type. Use PDF, TXT, MD or DOCX.")
@@ -102,7 +142,7 @@ def upload(files: list[UploadFile] = File(...)):
             logger.warning("Upload of %s failed: %s", name, error)
             store.log("upload_failed", sources=[{"title": name}], details={"error": _error_text(error)})
             readable = isinstance(error, (ValueError, services.GeminiLimitError))
-            message = str(error) if readable else _error_text(error)
+            message = config.redact(str(error)) if readable else _error_text(error)
             results.append({"filename": name, "status": "failed", "error": message})
     return {"results": results}
 

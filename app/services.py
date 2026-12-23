@@ -36,6 +36,11 @@ def _require(value: str, name: str) -> str:
     return value
 
 
+def fix_unicode(text: str) -> str:
+    """Join surrogate pairs and replace lone ones, which cannot be sent or saved as UTF-8."""
+    return text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+
+
 # --- Gemini -----------------------------------------------------------------
 
 _client_lock = threading.Lock()
@@ -104,7 +109,7 @@ def _generate(instructions: str, prompt: str, **settings) -> types.GenerateConte
 
 
 def generate_text(instructions: str, prompt: str) -> str:
-    return (_generate(instructions, prompt).text or "").strip()
+    return fix_unicode(_generate(instructions, prompt).text or "").strip()
 
 
 def generate_structured(instructions: str, prompt: str, schema: type[BaseModel]):
@@ -232,11 +237,11 @@ def web_search(query: str) -> list[dict]:
     response = client.search(query=query[:400], max_results=config.TOP_K, search_depth="basic")
     return [
         {
-            "source": item.get("title") or item.get("url"),
+            "source": fix_unicode(item.get("title") or item.get("url") or ""),
             "chunk": None,
-            "text": item.get("content") or "",
+            "text": fix_unicode(item.get("content") or ""),  # scraped pages can hold broken characters
             "score": float(item.get("score") or 0),
-            "url": item.get("url"),
+            "url": fix_unicode(item["url"]) if item.get("url") else None,
         }
         for item in response.get("results", [])
     ]

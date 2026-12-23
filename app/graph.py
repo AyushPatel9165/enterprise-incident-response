@@ -443,5 +443,7 @@ def thread_config(thread_id: str) -> dict:
 
 
 def investigate(graph, question: str, thread_id: str) -> AIMessage:
-    result = graph.invoke({"question": question}, thread_config(thread_id))
+    # "exit" saves one checkpoint per question. The default saves the whole conversation after every
+    # step, which made the database grow by megabytes per message in a long conversation.
+    result = graph.invoke({"question": question}, thread_config(thread_id), durability="exit")
     return result["messages"][-1]

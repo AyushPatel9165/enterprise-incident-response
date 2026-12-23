@@ -3,6 +3,7 @@ import codecs
 import hashlib
 import json
 import logging
+import os
 import re
 import subprocess
 import sys
@@ -10,12 +11,13 @@ import threading
 from pathlib import Path
 
 from app import config, extract, services
-from app.memory import Store, now
+from app.memory import KeyedLocks, Store, now
 
 logger = logging.getLogger(__name__)
 
 SUPPORTED_EXTENSIONS = (".pdf", ".txt", ".md", ".docx")
 _one_reader = threading.Lock()  # a 1 GB Droplet has room for one extract.MAX_READ_MEMORY, not two
+_one_upload_per_document = KeyedLocks()  # two uploads of one file must not delete each other's chunks
 
 
 def decode_text(data: bytes) -> str:
@@ -34,6 +36,8 @@ def _read_in_child(extension: str, data: bytes) -> dict:
                 input=data,
                 capture_output=True,
                 cwd=config.BASE_DIR,
+                # The reader handles untrusted files and needs no API key.
+                env={name: value for name, value in os.environ.items() if not name.endswith("_API_KEY")},
                 timeout=extract.MAX_READ_SECONDS,
             )
     except subprocess.TimeoutExpired:
@@ -65,6 +69,7 @@ def extract_text(filename: str, data: bytes) -> str:
 
 
 def clean_text(text: str) -> str:
+    text = services.fix_unicode(text)  # some PDFs map letters to broken characters
     text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\x00", "")
     return re.sub(r"\n{3,}", "\n\n", text).strip()
 
@@ -100,6 +105,12 @@ def ingest_document(filename: str, data: bytes, store: Store) -> dict:
 
     chunks = split_text(text)
     doc_id = hashlib.sha256(filename.lower().encode()).hexdigest()[:20]
+    with _one_upload_per_document(doc_id):
+        _store_chunks(filename, doc_id, chunks, len(data), store)
+    return {"filename": filename, "chunks": len(chunks)}
+
+
+def _store_chunks(filename: str, doc_id: str, chunks: list[str], size_bytes: int, store: Store) -> None:
     embeddings = services.embed_documents(filename, chunks)
     uploaded_at = now()
     records = [
@@ -126,5 +137,4 @@ def ingest_document(filename: str, data: bytes, store: Store) -> dict:
         old.update(f"{doc_id}#{number:05d}" for number in range(previous["chunks"]))
     services.delete_chunks(sorted(old - {record["id"] for record in records}))
 
-    store.save_document(doc_id, filename, len(data), len(chunks))
-    return {"filename": filename, "chunks": len(chunks)}
+    store.save_document(doc_id, filename, size_bytes, len(chunks))

@@ -11,7 +11,7 @@ from collections.abc import Iterable, Iterator
 from io import BytesIO
 
 from docx import Document as DocxDocument
-from docx.table import Table
+from docx.oxml.ns import qn
 from pypdf import PdfReader
 from pypdf.errors import FileNotDecryptedError
 
@@ -21,6 +21,11 @@ MAX_TEXT_CHARS = 1_000_000
 MAX_READ_SECONDS = 60
 MAX_READ_MEMORY = 512 * 1024**2  # normal files need under 150 MB
 MAX_TABLE_COLUMNS = 1000  # Word itself allows 63
+# Not document text: deleted and moved-away text, formatting, and the second copy Word keeps of a text box.
+SKIPPED_XML = {
+    qn("w:del"), qn("w:moveFrom"), qn("w:pPr"), qn("w:rPr"),
+    "{http://schemas.openxmlformats.org/markup-compatibility/2006}Fallback",
+}
 
 
 class TooMuchText(Exception):
@@ -43,21 +48,74 @@ def read_pdf(data: bytes) -> str:
     return "\n\n".join(limit_text(page.extract_text() or "" for page in pages))
 
 
-def _docx_lines(data: bytes) -> Iterator[str]:
-    for block in DocxDocument(BytesIO(data)).iter_inner_content():
-        if not isinstance(block, Table):
-            yield block.text
-            continue
-        for row in block.rows:
-            # row.cells repeats a merged cell for every column it spans, and a crafted file can
-            # claim billions of columns (Windows has no memory limit to catch that).
-            if sum(cell.grid_span for cell in row._tr.tc_lst) > MAX_TABLE_COLUMNS:
-                raise TooMuchText
-            yield " | ".join(cell.text.strip() for cell in row.cells)
+def _inside(element, tag: str) -> Iterator:
+    """The rows of a table or the cells of a row, also when a content control wraps them."""
+    for child in element:
+        if child.tag == tag:
+            yield child
+        elif child.tag not in SKIPPED_XML:
+            yield from _inside(child, tag)
+
+
+def _blocks(element) -> Iterator[str]:
+    """Text of the paragraphs and table rows inside an element, in reading order.
+
+    This walks the XML itself, because python-docx's own lists silently leave out content controls,
+    tracked insertions, tables inside tables and text boxes.
+    """
+    for child in element:
+        if child.tag == qn("w:p"):
+            yield from _paragraph(child)
+        elif child.tag == qn("w:tbl"):
+            yield from _table(child)
+        elif child.tag not in SKIPPED_XML:
+            yield from _blocks(child)  # a wrapper, such as a content control
+
+
+def _paragraph(paragraph) -> Iterator[str]:
+    parts: list[str] = []
+    text_boxes = []
+
+    def walk(element) -> None:
+        for child in element:
+            if child.tag == qn("w:t"):
+                parts.append(child.text or "")
+            elif child.tag in (qn("w:tab"), qn("w:ptab")):
+                parts.append("\t")
+            elif child.tag in (qn("w:br"), qn("w:cr")):
+                parts.append("\n")
+            elif child.tag == qn("w:noBreakHyphen"):
+                parts.append("-")
+            elif child.tag == qn("w:txbxContent"):
+                text_boxes.append(child)
+            elif child.tag not in SKIPPED_XML:
+                walk(child)  # runs, links, fields, tracked insertions, drawings
+
+    walk(paragraph)
+    yield "".join(parts)
+    for box in text_boxes:
+        yield from _blocks(box)
+
+
+def _table(table) -> Iterator[str]:
+    above: dict[int, str] = {}  # by column, the text of the cell a vertically merged cell belongs to
+    for row in _inside(table, qn("w:tr")):
+        cells = list(_inside(row, qn("w:tc")))
+        # A crafted file can claim billions of columns (Windows has no memory limit to catch that).
+        if sum(cell.grid_span for cell in cells) > MAX_TABLE_COLUMNS:
+            raise TooMuchText
+        column, texts = row.grid_before, []
+        for cell in cells:
+            if cell.vMerge != "continue":
+                above[column] = "\n".join(_blocks(cell)).strip()
+            texts.append(above.get(column, ""))
+            column += cell.grid_span
+        if any(texts):
+            yield " | ".join(texts)
 
 
 def read_docx(data: bytes) -> str:
-    return "\n".join(limit_text(_docx_lines(data)))
+    return "\n".join(limit_text(_blocks(DocxDocument(BytesIO(data)).element.body)))
 
 
 def _limit_memory_windows() -> None:

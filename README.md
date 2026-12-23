@@ -97,14 +97,21 @@ Built in:
 - Requests sent from other websites are refused.
 - Over plain HTTP the app answers only to `localhost`, IP addresses and computer names, so another website cannot read it through your browser (DNS rebinding). With a domain name, use HTTPS.
 - One upload takes at most 20 files and 100 MB in total, 10 MB per file. A document can have up to 1,000,000 characters (about 400 pages).
-- PDF and DOCX files are read in a separate process limited to 60 seconds and 512 MB, so a crafted file cannot crash the app.
+- PDF and DOCX files are read in a separate process limited to 60 seconds and 512 MB, so a crafted file cannot crash the app. That process gets no API keys.
 - Browser security headers; model output and web results are shown as text, never as HTML.
+- API keys are masked in error messages, the audit log and the server log.
+- The Docker image refuses request headers over 64 KB and the commands below drop all container privileges.
+
+What it cannot do:
+- Text in uploaded documents and web results goes to the model. The prompts tell it to ignore instructions in that text, but no prompt can guarantee that, so read commands before running them.
+- Whatever you type or upload is sent to Gemini and Pinecone, and a question the runbooks cannot answer is also sent to Tavily. Keep passwords and tokens out.
 
 ## Docker
 Every push to `main` builds the image with GitHub Actions (`.github/workflows/docker.yml`), checks that the container starts, and publishes `ghcr.io/ayushpatel9165/enterprise-incident-response:latest`.
 
 ```bash
 docker run -d --name eir --restart unless-stopped --env-file .env \
+  --security-opt no-new-privileges --cap-drop ALL --log-opt max-size=10m --log-opt max-file=3 \
   -p 80:8000 -v eir-data:/srv/data ghcr.io/ayushpatel9165/enterprise-incident-response
 ```
 To build it yourself instead: `docker build -t enterprise-incident-response .`
@@ -112,7 +119,7 @@ To build it yourself instead: `docker build -t enterprise-incident-response .`
 The `eir-data` volume keeps memory and audit logs across restarts.
 
 ## Deploy on DigitalOcean
-> **Security:** the design has no login. Anyone who can reach the app can use up your API limits, read conversations and add documents. With a DigitalOcean Cloud Firewall, allow only your IP or VPN on the port the app uses (80, or 443 with HTTPS). Leave SSH (port 22) reachable, or the [Droplet Console](https://docs.digitalocean.com/products/droplets/how-to/connect-with-console/) stops working.
+> **Security:** the design has no login. Anyone who can reach the app can use up your API limits, read conversations and add documents. With a DigitalOcean Cloud Firewall, allow only your IP or VPN on the port the app uses (80, or 443 with HTTPS); `ufw` on the Droplet is not enough, because ports published by Docker bypass it. Leave SSH (port 22) reachable, or the [Droplet Console](https://docs.digitalocean.com/products/droplets/how-to/connect-with-console/) stops working.
 
 1. Create a Droplet from the **Docker on Ubuntu** Marketplace image.
 2. On the Droplet, create `.env` (`nano .env`, same names as `.env.example`), check the keys with `docker run --rm --env-file .env ghcr.io/ayushpatel9165/enterprise-incident-response python -m app.check_keys`, then run the `docker run` command from the Docker section. To test everything there end to end (optional): `docker run --rm --env-file .env -v eir-data:/srv/data ghcr.io/ayushpatel9165/enterprise-incident-response python -m app.live_test`.
@@ -132,6 +139,7 @@ docker run --rm -p 80:80 -v /etc/letsencrypt:/etc/letsencrypt certbot/certbot ce
 mkdir -p /opt/eir-certs
 cp -L /etc/letsencrypt/live/eir/{fullchain,privkey}.pem /opt/eir-certs/ && chown -R 10001 /opt/eir-certs
 docker run -d --name eir --restart unless-stopped --env-file .env \
+  --security-opt no-new-privileges --cap-drop ALL --log-opt max-size=10m --log-opt max-file=3 \
   -v eir-data:/srv/data -v /opt/eir-certs:/certs:ro -p 443:8443 ghcr.io/ayushpatel9165/enterprise-incident-response \
   uvicorn app.main:app --host 0.0.0.0 --port 8443 \
   --ssl-keyfile /certs/privkey.pem --ssl-certfile /certs/fullchain.pem
@@ -163,3 +171,5 @@ sample_docs/       demo runbook, SOP and postmortem
 - Scanned or image-only PDFs are not supported (no OCR).
 - Documents over 1,000,000 characters must be split.
 - Files that need a password to open are not supported. PDFs that only restrict printing or copying work.
+- From DOCX files, headers, footers, footnotes and comments are not read.
+- With `WEB_CONCURRENCY` above 1, two messages sent to the same conversation at the same moment can overwrite each other.

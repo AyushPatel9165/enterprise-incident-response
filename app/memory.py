@@ -3,6 +3,7 @@ import json
 import sqlite3
 import threading
 import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -50,6 +51,31 @@ def _connect(path: Path) -> sqlite3.Connection:
                 raise
             time.sleep(0.1)
     return db
+
+
+class KeyedLocks:
+    """A lock for each key in use (a conversation, a document): the second request waits for the first.
+
+    It works within one app process, which is the default.
+    """
+
+    def __init__(self):
+        self._guard = threading.Lock()
+        self._locks: dict[str, list] = {}  # key -> [lock, number of requests using it]
+
+    @contextmanager
+    def __call__(self, key: str):
+        with self._guard:
+            entry = self._locks.setdefault(key, [threading.Lock(), 0])
+            entry[1] += 1
+        try:
+            with entry[0]:
+                yield
+        finally:
+            with self._guard:
+                entry[1] -= 1
+                if not entry[1]:
+                    del self._locks[key]
 
 
 class Store:

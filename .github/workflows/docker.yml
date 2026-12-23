@@ -8,13 +8,21 @@ on:
 
 permissions:
   contents: read
-  packages: write
+
+concurrency: # two quick pushes must not publish out of order
+  group: docker-image
 
 jobs:
   image:
+    name: Build, check and push the image
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write # push to ghcr.io
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Build the image
         run: |
@@ -25,13 +33,16 @@ jobs:
 
       - name: Check that the container starts
         run: |
-          docker run -d --name eir -p 8000:8000 "$IMAGE:latest"
+          docker run -d --name eir --security-opt no-new-privileges --cap-drop ALL -p 8000:8000 "$IMAGE:latest"
           for path in / /api/history /api/documents; do
             curl -fsS -o /dev/null --retry 15 --retry-delay 2 --retry-all-errors "http://127.0.0.1:8000$path" \
               || { docker logs eir; exit 1; }
           done
 
       - name: Push the image
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
         run: |
-          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
           docker push "$IMAGE:latest"

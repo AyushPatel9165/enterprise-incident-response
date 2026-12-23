@@ -38,6 +38,14 @@ DATA_DIR = Path(_env("DATA_DIR", str(BASE_DIR / "data")))
 DATABASE_PATH = DATA_DIR / "incident_response.db"
 
 
+def redact(text: str) -> str:
+    """Hide the API keys, in case an error message from a service repeats one."""
+    for key in (GEMINI_API_KEY, PINECONE_API_KEY, TAVILY_API_KEY):
+        if len(key) >= 6:
+            text = text.replace(key, "***")
+    return text
+
+
 def missing_keys() -> list[str]:
     keys = {
         "GEMINI_API_KEY": GEMINI_API_KEY,

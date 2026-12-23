@@ -24,7 +24,8 @@ SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "same-origin",
 }
-DOCS_PATHS = ("/docs", "/redoc")  # FastAPI's API docs load scripts from a CDN, which the policy would block
+DOCS_PATHS = ("/docs", "/redoc")  # FastAPI's API docs load scripts from a CDN, so they get a looser policy
+DOCS_POLICY = "object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
 
 
 def host_allowed(headers: Headers, scheme: str) -> bool:
@@ -74,9 +75,12 @@ class SecurityMiddleware:
         async def send_with_headers(message: Message) -> None:
             if message["type"] == "http.response.start":
                 response_headers = MutableHeaders(scope=message)
+                if path in DOCS_PATHS:
+                    response_headers.setdefault("Content-Security-Policy", DOCS_POLICY)
+                if path.startswith("/api/"):  # conversations and the audit log do not belong in any cache
+                    response_headers.setdefault("Cache-Control", "no-store")
                 for name, value in SECURITY_HEADERS.items():
-                    if not (name == "Content-Security-Policy" and path in DOCS_PATHS):
-                        response_headers.setdefault(name, value)
+                    response_headers.setdefault(name, value)
             await send(message)
 
         if path == "/api/upload":
