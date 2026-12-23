@@ -61,7 +61,7 @@ def extract_text(filename: str, data: bytes) -> str:
         raise ValueError("This PDF needs a password to open. Upload a copy without the password.")
     if result["error"] == "too big":
         raise ValueError(f"This {kind} file is too big to read. Split it into smaller documents.")
-    raise ValueError(f"Could not read this {kind} file. It may be damaged or password-protected ({result['error']}).")
+    raise ValueError(f"Could not read this {kind} file. It may be damaged, password-protected or too big ({result['error']}).")
 
 
 def clean_text(text: str) -> str:
