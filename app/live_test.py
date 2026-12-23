@@ -214,8 +214,12 @@ def main() -> int:
     except Exception as error:  # report it instead of losing the results so far
         result("FAIL", "The test stopped", f"{type(error).__name__}: {str(error)[:300]}")
     say(f"\n{counts['PASS']} PASS, {counts['FAIL']} FAIL, {counts['REVIEW']} REVIEW"
-        f" in {time.time() - started:.0f} seconds. Saved to {REPORT.name}")
-    REPORT.write_text("\n".join(report) + "\n", encoding="utf-8")
+        f" in {time.time() - started:.0f} seconds")
+    try:
+        REPORT.write_text("\n".join(report) + "\n", encoding="utf-8")
+        print(f"Saved to {REPORT.name}")
+    except OSError:  # inside the Docker image the app folder is read-only
+        pass
     return counts["FAIL"]
 
 

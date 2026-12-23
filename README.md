@@ -115,7 +115,7 @@ The `eir-data` volume keeps memory and audit logs across restarts.
 > **Security:** the design has no login. Anyone who can reach the app can use up your API limits, read conversations and add documents. With a DigitalOcean Cloud Firewall, allow only your IP or VPN on the port the app uses (80, or 443 with HTTPS). Leave SSH (port 22) reachable, or the [Droplet Console](https://docs.digitalocean.com/products/droplets/how-to/connect-with-console/) stops working.
 
 1. Create a Droplet from the **Docker on Ubuntu** Marketplace image.
-2. On the Droplet, create `.env` (`nano .env`, same names as `.env.example`), check the keys with `docker run --rm --env-file .env ghcr.io/ayushpatel9165/enterprise-incident-response python -m app.check_keys`, then run the `docker run` command from the Docker section.
+2. On the Droplet, create `.env` (`nano .env`, same names as `.env.example`), check the keys with `docker run --rm --env-file .env ghcr.io/ayushpatel9165/enterprise-incident-response python -m app.check_keys`, then run the `docker run` command from the Docker section. To test everything there end to end (optional): `docker run --rm --env-file .env -v eir-data:/srv/data ghcr.io/ayushpatel9165/enterprise-incident-response python -m app.live_test`.
 3. Open `http://DROPLET_IP`. The Droplet has its own database, so upload your documents there too; with the same Pinecone index, files with the same name replace the earlier copies.
 
 After editing `.env`, or to update to a newer image: `docker pull ghcr.io/ayushpatel9165/enterprise-incident-response`, then `docker rm -f eir`, then run the same command again (`docker restart` does not reload `.env`).

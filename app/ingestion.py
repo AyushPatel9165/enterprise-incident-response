@@ -15,7 +15,7 @@ from app.memory import Store, now
 logger = logging.getLogger(__name__)
 
 SUPPORTED_EXTENSIONS = (".pdf", ".txt", ".md", ".docx")
-_readers = threading.Semaphore(2)  # each reader may use extract.MAX_READ_MEMORY
+_one_reader = threading.Lock()  # a 1 GB Droplet has room for one extract.MAX_READ_MEMORY, not two
 
 
 def decode_text(data: bytes) -> str:
@@ -28,7 +28,7 @@ def decode_text(data: bytes) -> str:
 def _read_in_child(extension: str, data: bytes) -> dict:
     """Run app.extract, so a crafted file cannot crash or freeze the app."""
     try:
-        with _readers:
+        with _one_reader:
             child = subprocess.run(
                 [sys.executable, "-m", "app.extract", extension],
                 input=data,
@@ -118,10 +118,13 @@ def ingest_document(filename: str, data: bytes, store: Store) -> dict:
     ]
     services.upsert_chunks(records)
 
-    # Re-uploading a file replaces it: remove chunks the new version no longer has.
+    # Re-uploading a file replaces it: remove chunks the new version no longer has. Pinecone's own list also
+    # covers uploads this database does not know about (another computer, or data/ was deleted).
+    old = set(services.chunk_ids(doc_id))
     previous = store.get_document(doc_id)
-    if previous and previous["chunks"] > len(chunks):
-        services.delete_chunks([f"{doc_id}#{n:05d}" for n in range(len(chunks), previous["chunks"])])
+    if previous:  # that list can lag a few seconds behind a very recent upload
+        old.update(f"{doc_id}#{number:05d}" for number in range(previous["chunks"]))
+    services.delete_chunks(sorted(old - {record["id"] for record in records}))
 
     store.save_document(doc_id, filename, len(data), len(chunks))
     return {"filename": filename, "chunks": len(chunks)}

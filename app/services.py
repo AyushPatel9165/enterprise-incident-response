@@ -190,6 +190,12 @@ def upsert_chunks(records: list[dict]) -> None:
         index.upsert(vectors=records[start : start + 16], namespace=config.PINECONE_NAMESPACE)
 
 
+def chunk_ids(doc_id: str) -> list[str]:
+    """IDs of all the chunks Pinecone holds for one document."""
+    pages = pinecone_index().list(prefix=f"{doc_id}#", namespace=config.PINECONE_NAMESPACE)
+    return [item.id for page in pages for item in page.vectors]
+
+
 def delete_chunks(ids: list[str]) -> None:
     index = pinecone_index()
     for start in range(0, len(ids), 1000):  # Pinecone allows 1,000 IDs per delete request

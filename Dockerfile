@@ -10,6 +10,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app ./app
 COPY static ./static
+COPY sample_docs ./sample_docs
 
 # Run as a non-root user; SQLite memory and audit log live in /srv/data (mount a volume).
 RUN useradd --create-home --uid 10001 appuser \
