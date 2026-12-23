@@ -91,7 +91,7 @@ To build it yourself instead: `docker build -t enterprise-incident-response .`
 The `eir-data` volume keeps memory and audit logs across restarts.
 
 ## Deploy on DigitalOcean
-> **Security:** the design has no login. Anyone who can reach the app can use your API credit and read conversations. Allow only your IP or VPN with a DigitalOcean Cloud Firewall.
+> **Security:** the design has no login. Anyone who can reach the app can use your API credit and read conversations. Allow only your IP or VPN on ports 80 and 443 with a DigitalOcean Cloud Firewall. Leave SSH (port 22) reachable, or the [Droplet Console](https://docs.digitalocean.com/products/droplets/how-to/connect-with-console/) stops working.
 
 1. Create a Droplet from the **Docker on Ubuntu** Marketplace image.
 2. On the Droplet, create `.env` (`nano .env`, same names as `.env.example`), then run the `docker run` command from the Docker section.
@@ -103,7 +103,7 @@ After editing `.env`, or to update to a newer image: `docker pull ghcr.io/ayushp
 Point a domain at the Droplet and keep port 80 open to the internet while certbot runs.
 ```bash
 docker rm -f eir
-sudo ufw allow 80/tcp     # the Docker image's firewall blocks port 80 for certbot
+sudo ufw allow 80/tcp     # the "Docker on Ubuntu" Droplet firewall (UFW) blocks port 80 by default
 sudo apt update && sudo apt install -y certbot
 sudo certbot certonly --standalone -d your-domain.com
 mkdir -p ~/certs
