@@ -1,23 +1,24 @@
 """LangGraph Self-RAG workflow, following the architecture diagram.
 
-contextualize -> decide_retrieval --(no private KB needed)--> generate
-                        |
+contextualize -> decide_retrieval --No--> generate
+                        | Yes
                         v
-                    retrieve <---- rewrite_query   (up to MAX_QUERY_RETRIES)
+                    retrieve <---- rewrite_query   (retry, up to MAX_QUERY_RETRIES)
                         |                ^
-                        v                |
+                        v                | No
                  grade_documents --------+
-                   |          \\ (still insufficient)
-         (relevant)|           v
-                   |      web_search -> grade_web_evidence --(bad)--> no_evidence
-                   v                          |
+                   | Yes        \\ still insufficient
+                   |             v
+                   |        web_search -> grade_web_evidence
+                   |                          | Yes or No
+                   v                          v
                 generate <--------------------+
-                   |  ^
-                   |  +------------ revise_answer   (up to MAX_REVISIONS)
-                   v                  ^    ^
-             check_support (IsSUP) ---+    |
-                   v                       |
-             check_usefulness (IsUSE) -----+
+                   v
+             check_support (IsSUP) ----No----> revise_answer -> generate   (up to MAX_REVISIONS)
+                   | Yes
+                   v
+             check_usefulness (IsUSE) --No---> revise_answer -> generate
+                   | Yes
                    v
                 finalize (answer + sources, saved to conversation memory)
 """
@@ -125,21 +126,22 @@ SUPPORT_PROMPT = (
     "You are the IsSUP check of a Self-RAG system. Set supported=true only if every factual claim, "
     "cause, command and troubleshooting step in the answer is backed by the evidence. Statements that "
     "information is missing, statements about where the evidence comes from, and general advice to "
-    "verify or escalate, are fine. List each unsupported claim."
+    "verify or escalate, are fine. Greetings, questions back to the user, requests to share details or "
+    "upload documents, and statements about what the assistant can do are not factual claims. List each "
+    "unsupported claim."
 )
 USEFULNESS_PROMPT = (
     "You are the IsUSE check of a Self-RAG system. Set useful=true if the answer addresses the question "
     "and is helpful, complete and actionable given the evidence. Do not require information the "
-    "evidence does not contain; clearly saying what is missing is acceptable. If not useful, say "
-    "briefly what to improve."
+    "evidence does not contain; clearly saying what is missing is acceptable. For a greeting or small "
+    "talk, a short friendly reply is useful. If not useful, say briefly what to improve."
 )
-NO_EVIDENCE_ANSWER = (
-    "I could not find reliable information for this in the uploaded runbooks or on the web, so I will "
-    "not guess.\n\n"
-    "**What you can do next:**\n"
-    "- Upload the relevant runbook, SOP or postmortem.\n"
-    "- Share the exact error message, the service name and when it started.\n"
-    "- If the incident is active, escalate to the service owner."
+NO_EVIDENCE_PROMPT = (
+    "You are the Enterprise Incident Response Copilot. No reliable evidence was found for this question, "
+    "neither in the private runbooks nor on the web. Say that plainly and do not guess causes, commands or "
+    "values. Suggest next steps: upload the relevant runbook, SOP or postmortem; share the exact error "
+    "message, the service and when it started; escalate to the service owner if the incident is active. "
+    "Reply in the language the user wrote in."
 )
 UNVERIFIED_NOTE = (
     "> **Warning:** parts of this answer could not be verified against the evidence. "
@@ -263,20 +265,10 @@ def web_search(state: IncidentState) -> dict:
 def grade_web_evidence(state: IncidentState) -> dict:
     documents = state["documents"]
     evidence = _grade(state["standalone_question"], documents)
-    update = {
-        "evidence": evidence,
-        "steps": _step(state, f"Grade web evidence: {len(evidence)} of {len(documents)} good"),
-    }
-    if evidence:
-        update["evidence_source"] = "web"
-    return update
-
-
-def no_evidence(state: IncidentState) -> dict:
     return {
-        "answer": NO_EVIDENCE_ANSWER,
-        "evidence_source": "none",
-        "steps": _step(state, "No reliable evidence: answered without guessing"),
+        "evidence": evidence,
+        "evidence_source": "web" if evidence else "none",
+        "steps": _step(state, f"Grade web evidence: {len(evidence)} of {len(documents)} good"),
     }
 
 
@@ -292,8 +284,8 @@ def generate(state: IncidentState) -> dict:
             f"User's original message: {state['question']}\n\n"
             f"Evidence:\n{_evidence_block(state['evidence'])}"
         )
-    else:
-        instructions = DIRECT_PROMPT
+    else:  # no private KB needed, or nothing reliable was found
+        instructions = NO_EVIDENCE_PROMPT if state["need_retrieval"] else DIRECT_PROMPT
         prompt = f"Conversation:\n{history or '(none)'}\n\nMessage: {state['question']}"
     if state.get("feedback"):
         prompt += (
@@ -306,12 +298,13 @@ def generate(state: IncidentState) -> dict:
 
 
 def check_support(state: IncidentState) -> dict:
-    if not state["evidence"]:
-        return {"supported": None, "steps": _step(state, "IsSUP: not needed (no retrieval)")}
+    evidence = _evidence_block(state["evidence"]) or (
+        "(no documents: only the conversation can support the answer)\n"
+        f"{_history(state.get('messages', []), limit=6)}"
+    )
     result = services.generate_structured(
         SUPPORT_PROMPT,
-        f"Question: {state['standalone_question']}\n\nEvidence:\n{_evidence_block(state['evidence'])}"
-        f"\n\nAnswer:\n{state['answer']}",
+        f"Question: {state['standalone_question']}\n\nEvidence:\n{evidence}\n\nAnswer:\n{state['answer']}",
         SupportCheck,
     )
     update = {
@@ -402,10 +395,6 @@ def route_after_grading(state: IncidentState) -> str:
     return "web_search"
 
 
-def route_after_web_grading(state: IncidentState) -> str:
-    return "generate" if state["evidence"] else "no_evidence"
-
-
 def route_after_support(state: IncidentState) -> str:
     if state["supported"] is False:
         return "revise_answer" if state["revisions"] < config.MAX_REVISIONS else "finalize"
@@ -422,8 +411,7 @@ def build_graph(checkpointer):
     builder = StateGraph(IncidentState)
     for node in (
         contextualize, decide_retrieval, retrieve, grade_documents, rewrite_query, web_search,
-        grade_web_evidence, no_evidence, generate, check_support, check_usefulness, revise_answer,
-        finalize,
+        grade_web_evidence, generate, check_support, check_usefulness, revise_answer, finalize,
     ):
         builder.add_node(node.__name__, node)
 
@@ -436,8 +424,7 @@ def build_graph(checkpointer):
     )
     builder.add_edge("rewrite_query", "retrieve")
     builder.add_edge("web_search", "grade_web_evidence")
-    builder.add_conditional_edges("grade_web_evidence", route_after_web_grading, ["generate", "no_evidence"])
-    builder.add_edge("no_evidence", "finalize")
+    builder.add_edge("grade_web_evidence", "generate")  # "Yes" and "No" both go on to Generate
     builder.add_edge("generate", "check_support")
     builder.add_conditional_edges(
         "check_support", route_after_support, ["check_usefulness", "revise_answer", "finalize"]

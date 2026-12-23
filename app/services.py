@@ -1,8 +1,10 @@
 """The only external services the app uses: OpenAI, Pinecone and Tavily."""
+import threading
 from functools import lru_cache
 
 from openai import OpenAI
 from pinecone import Pinecone, ServerlessSpec
+from pinecone.errors.exceptions import ConflictError
 from pydantic import BaseModel
 from tavily import TavilyClient
 
@@ -60,17 +62,28 @@ def embed_texts(texts: list[str]) -> list[list[float]]:
 
 # --- Pinecone ---------------------------------------------------------------
 
+_index_lock = threading.Lock()
+
+
 @lru_cache(maxsize=1)
-def pinecone_index():
+def _connect_index():
     client = Pinecone(api_key=_require(config.PINECONE_API_KEY, "PINECONE_API_KEY"))
     if not client.has_index(config.PINECONE_INDEX):
-        client.create_index(
-            name=config.PINECONE_INDEX,
-            dimension=config.EMBEDDING_DIMENSIONS,
-            metric="cosine",
-            spec=ServerlessSpec(cloud=config.PINECONE_CLOUD, region=config.PINECONE_REGION),
-        )
+        try:
+            client.create_index(
+                name=config.PINECONE_INDEX,
+                dimension=config.EMBEDDING_DIMENSIONS,
+                metric="cosine",
+                spec=ServerlessSpec(cloud=config.PINECONE_CLOUD, region=config.PINECONE_REGION),
+            )
+        except ConflictError:  # another process created it first
+            pass
     return client.index(name=config.PINECONE_INDEX)
+
+
+def pinecone_index():
+    with _index_lock:  # requests arriving together must not all try to create the index
+        return _connect_index()
 
 
 def upsert_chunks(records: list[dict]) -> None:

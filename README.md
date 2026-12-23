@@ -21,7 +21,7 @@ Question
              └─ not relevant → Rewrite query → search again (max 2)│
                   still insufficient → Tavily → Grade web evidence │
                        ├─ good ────────────────────────────────────┤
-                       └─ bad → "no reliable information"          │
+                       └─ bad (answer says so, no guessing) ───────┤
                                                                    ▼
                               Generate answer → IsSUP → IsUSE → Final answer + sources
                                     ▲              │       │
