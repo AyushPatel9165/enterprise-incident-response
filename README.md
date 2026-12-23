@@ -91,14 +91,12 @@ Only the three API keys are needed; every other setting has a default. Write val
 Interactive API docs are at `/docs`.
 
 ## Security
-**There is no login** (the design has none). Anyone who can open the app can upload or replace documents, read conversations and use up your API limits, so keep it on your own computer or behind a firewall.
-
-Built in:
-- Requests sent from other websites are refused.
+- **Authentication built in:** scrypt password hashing (12+ char policy), SHA-256 hashed server-side SQLite sessions (`HttpOnly`, `SameSite=Lax`, `Secure` over HTTPS), single-use password reset tokens (`30 min` TTL). The first registered account becomes `admin`; subsequent accounts start as `analyst`. Promote roles or generate a local reset link (no SMTP needed) with `python -m app.manage set-role <email> admin` or `python -m app.manage reset-link <email>`.
+- Requests sent from other websites are refused (`Origin` check).
 - Over plain HTTP the app answers only to `localhost`, IP addresses and computer names, so another website cannot read it through your browser (DNS rebinding). With a domain name, use HTTPS.
 - One upload takes at most 20 files and 100 MB in total, 10 MB per file. A document can have up to 1,000,000 characters (about 400 pages).
 - PDF and DOCX files are read in a separate process limited to 60 seconds and 512 MB, so a crafted file cannot crash the app. That process gets no API keys.
-- Browser security headers; model output and web results are shown as text, never as HTML.
+- Browser security headers (`Content-Security-Policy: default-src 'self'`); model output and web results are shown as escaped text, never raw HTML.
 - API keys are masked in error messages, the audit log and the server log.
 - The Docker image refuses request headers over 64 KB and the commands below drop all container privileges.
 
@@ -119,7 +117,7 @@ To build it yourself instead: `docker build -t enterprise-incident-response .`
 The `eir-data` volume keeps memory and audit logs across restarts.
 
 ## Deploy on DigitalOcean
-> **Security:** the design has no login. Anyone who can reach the app can use up your API limits, read conversations and add documents. With a DigitalOcean Cloud Firewall, allow only your IP or VPN on the port the app uses (80, or 443 with HTTPS); `ufw` on the Droplet is not enough, because ports published by Docker bypass it. Leave SSH (port 22) reachable, or the [Droplet Console](https://docs.digitalocean.com/products/droplets/how-to/connect-with-console/) stops working.
+> **Security:** the app includes login and role-based access, and you should still restrict port 80/443 with a DigitalOcean Cloud Firewall (e.g., to your IP/VPN or use HTTPS); `ufw` on the Droplet is not enough, because ports published by Docker bypass it. Leave SSH (port 22) reachable, or the [Droplet Console](https://docs.digitalocean.com/products/droplets/how-to/connect-with-console/) stops working.
 
 Quick script from your computer (preserves any existing `.env` on the Droplet on re-runs):
 ```bash

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#050505">
+  <title>Overview Dashboard — Enterprise Incident Response</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="stylesheet" href="/static/theme.css">
+</head>
+<body>
+  <div id="shell" class="app-shell">
+    <main class="workspace-main">
+      <div class="page-content">
+        <div class="page-head">
+          <div>
+            <h1>Operational Overview</h1>
+            <p>Live counts from FastAPI, SQLite, Pinecone, and your configured AI services.</p>
+          </div>
+          <div class="page-actions">
+            <a href="/command-center" class="btn secondary">Open Command Center</a>
+            <a href="/copilot" class="btn primary">Launch AI Copilot</a>
+          </div>
+        </div>
+
+        <div id="kpi-grid" class="kpi-grid"></div>
+
+        <div class="grid-2">
+          <section class="card">
+            <div class="u-73f300">
+              <h2 class="u-1444c6">Recent Incidents</h2>
+              <a href="/command-center" class="small">View in Command Center →</a>
+            </div>
+            <div id="recent-incidents"></div>
+          </section>
+          <section class="card">
+            <div class="u-73f300">
+              <h2 class="u-1444c6">Integration Health</h2>
+              <a href="/integrations" class="small">Manage →</a>
+            </div>
+            <div id="health-list"></div>
+          </section>
+        </div>
+      </div>
+    </main>
+  </div>
+  <script src="/static/common.js"></script>
+  <script src="/static/pages/overview.js"></script>
+</body>
+</html>

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#050505">
+  <title>Knowledge Base — Enterprise Incident Response</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="stylesheet" href="/static/theme.css">
+</head>
+<body>
+  <div id="shell" class="app-shell">
+    <main class="workspace-main">
+      <div class="page-content">
+        <div class="page-head">
+          <div>
+            <h1>Private Knowledge Base</h1>
+            <p>Namespace: <code id="kb-ns" class="text-primary">runbooks</code> · Semantic search: <code class="text-amber">POST /api/kb/search</code></p>
+          </div>
+          <div class="page-actions">
+            <a href="/documents" class="btn primary">+ Upload Runbook</a>
+          </div>
+        </div>
+
+        <form class="u-83c53f" id="kb-search-form">
+          <input id="kb-query" class="input" type="search" required placeholder="Query private runbooks &amp; SOPs (e.g. API gateway 502, CrashLoopBackOff)…">
+          <button type="submit" id="kb-search-btn" class="btn secondary">Search Pinecone</button>
+        </form>
+
+        <div class="grid-2">
+          <section>
+            <h2 class="u-39c76f">Indexed Documents</h2>
+            <div id="kb-docs" class="infra-grid"></div>
+          </section>
+          <section class="card">
+            <h2 class="u-efd3b0">Retrieval Preview</h2>
+            <div id="kb-preview" class="muted small">Run a semantic query above to inspect matching Pinecone chunks and similarity scores.</div>
+          </section>
+        </div>
+      </div>
+    </main>
+  </div>
+  <script src="/static/common.js"></script>
+  <script src="/static/pages/knowledge-base.js"></script>
+</body>
+</html>

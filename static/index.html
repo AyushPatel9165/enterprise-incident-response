@@ -2,65 +2,137 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Enterprise Incident Response · Incident Command Center</title>
-  <link rel="stylesheet" href="/static/style.css">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Enterprise Incident Response — AI-powered Incident Response Copilot with LangGraph Self-RAG, Google Gemini, Pinecone, Tavily, FastAPI, and SQLite.">
+  <meta name="theme-color" content="#050505">
+  <title>Enterprise Incident Response — AI-Powered Incident Response Copilot</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="stylesheet" href="/static/theme.css">
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3Z" fill="#3b82f6"/><path d="m8.5 12 2.4 2.4 4.8-4.9" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      <div>
-        <h1>Enterprise Incident Response</h1>
-        <p>Incident Command Center · AI Incident Copilot</p>
-      </div>
+  <header class="landing-nav">
+    <a href="/" class="brand-link">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3Z" fill="#FF6B2C"/><path d="m8.5 12 2.4 2.4 4.8-4.9" fill="none" stroke="#050505" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      Enterprise Incident Response
+    </a>
+    <nav class="landing-links" aria-label="Primary">
+      <a href="#features">Features</a>
+      <a href="#workspace">Workspace</a>
+      <a href="#how-it-works">How It Works</a>
+      <a href="#security">Security</a>
+    </nav>
+    <div class="landing-cta">
+      <a href="/login" class="btn ghost sm">Sign In</a>
+      <a href="/register" class="btn primary sm">Get Started</a>
     </div>
-    <button type="button" id="new-chat" class="btn outline">+ New<span class="wide">&nbsp;incident</span></button>
   </header>
 
-  <div id="banner" class="banner" role="alert" hidden></div>
-
-  <nav class="tabs" aria-label="Sections">
-    <button type="button" data-tab="chat" class="active">Chat</button>
-    <button type="button" data-tab="library">Files &amp; History</button>
-    <button type="button" data-tab="evidence">Evidence</button>
-  </nav>
-
-  <main class="layout" id="layout" data-active="chat">
-    <aside class="panel library">
-      <section>
-        <h2>Upload Runbooks / SOPs</h2>
-        <label class="dropzone" id="dropzone">
-          <input type="file" id="file-input" multiple accept=".pdf,.txt,.md,.docx">
-          <strong>Choose files</strong>
-          <span>or drop them here</span>
-          <small id="upload-hint">PDF, TXT, MD, DOCX</small>
-        </label>
-        <ul id="upload-status" class="list upload-status" aria-live="polite"></ul>
-        <h3>Knowledge base</h3>
-        <ul id="documents" class="list"></ul>
-      </section>
-      <section>
-        <h2>Conversation History</h2>
-        <ul id="history" class="list"></ul>
-      </section>
-    </aside>
-
-    <section class="chat" aria-label="Chat with AI Incident Copilot">
-      <div id="messages" class="messages" aria-live="polite"></div>
-      <form id="chat-form" class="composer">
-        <label class="sr-only" for="message">Incident or question</label>
-        <textarea id="message" rows="2" maxlength="8000" placeholder="Describe the incident or ask about a runbook…"></textarea>
-        <button type="submit" id="send" class="btn primary">Investigate</button>
-      </form>
+  <main>
+    <section class="hero">
+      <div class="hero-inner">
+        <h1>End the Chaos of Incident Response.</h1>
+        <p class="hero-sub">Investigate Smarter. Respond Faster.</p>
+        <p class="hero-copy">Bring your incident investigations, private runbooks, intelligent Self-RAG retrieval, and external threat intelligence together in one grounded workspace.</p>
+        <div class="hero-actions">
+          <a href="/overview" class="btn primary">Start Investigating →</a>
+          <a href="#workspace" class="btn secondary">Explore Platform</a>
+        </div>
+        <p class="hero-meta">AI-Powered Incident Investigation · Private Runbooks · Evidence-Backed Responses</p>
+      </div>
     </section>
 
-    <aside class="panel evidence-panel">
-      <h2>Grounded Evidence &amp; Sources</h2>
-      <div id="evidence"></div>
-    </aside>
+    <section class="landing-section">
+      <p class="muted small mono u-77dcd3">Powered by Modern AI &amp; Infrastructure</p>
+      <div class="stack-strip">
+        <div class="stack-chip">Google Gemini</div>
+        <div class="stack-chip">LangGraph</div>
+        <div class="stack-chip">Pinecone</div>
+        <div class="stack-chip">Tavily</div>
+        <div class="stack-chip">FastAPI</div>
+        <div class="stack-chip">Docker</div>
+      </div>
+    </section>
+
+    <section id="features" class="landing-section">
+      <h2>Everything You Need to Investigate and Resolve Incidents.</h2>
+      <p class="landing-lead">Purpose-built around a LangGraph Self-RAG architecture so every answer is grounded in your private SOPs or verified external evidence.</p>
+      <div class="feature-grid">
+        <article class="card feature-card"><div class="icon-box">!</div><h3>AI-Powered Incident Investigation</h3><p>Structured incident triage grounded in your runbooks, SOPs, and postmortems.</p></article>
+        <article class="card feature-card"><div class="icon-box">✦</div><h3>Intelligent Self-RAG Retrieval</h3><p>Decides retrieval, grades relevance, rewrites queries, and verifies answer support before responding.</p></article>
+        <article class="card feature-card"><div class="icon-box">▤</div><h3>Private Runbooks &amp; SOPs</h3><p>Ingest PDF, DOCX, Markdown, and TXT documents into Pinecone namespace <code>runbooks</code>.</p></article>
+        <article class="card feature-card"><div class="icon-box">↺</div><h3>Context-Aware Conversations</h3><p>Resolves follow-up questions against persistent SQLite conversation memory.</p></article>
+        <article class="card feature-card"><div class="icon-box">⟳</div><h3>Intelligent Query Rewriting</h3><p>Automatically reformulates weak search queries up to two times before falling back to the web.</p></article>
+        <article class="card feature-card"><div class="icon-box">◎</div><h3>External Web Intelligence</h3><p>Falls back to Tavily web search when private runbooks do not cover an incident.</p></article>
+        <article class="card feature-card"><div class="icon-box">✓</div><h3>Grounded AI Responses</h3><p>IsSUP grounding and IsUSE usefulness checks verify claims with inline clickable citations.</p></article>
+        <article class="card feature-card"><div class="icon-box">◷</div><h3>Persistent Investigation Memory</h3><p>LangGraph SQLite checkpoints keep thread state across restarts and deployments.</p></article>
+        <article class="card feature-card"><div class="icon-box">⛨</div><h3>Incident Audit Trail</h3><p>Records queries, sources, uploads, logins, and workflow outcomes in SQLite.</p></article>
+      </div>
+    </section>
+
+    <section id="workspace" class="landing-section">
+      <h2>One Intelligent Workspace. Complete Incident Visibility.</h2>
+      <p class="landing-lead">Navigate seamlessly between the Command Center, AI Copilot, Documents, Knowledge Base, Evidence Explorer, Workflow Monitoring, and Audit Logs.</p>
+      <div class="grid-3">
+        <a href="/command-center" class="card card-hover"><h3>Incident Command Center →</h3><p class="muted small u-fe7b49">Create, filter, track, and investigate incidents alongside the grounded AI copilot.</p></a>
+        <a href="/copilot" class="card card-hover"><h3>AI Copilot →</h3><p class="muted small u-fe7b49">Multi-turn investigation chat with citations, copyable commands, and IsSUP/IsUSE badges.</p></a>
+        <a href="/overview" class="card card-hover"><h3>Overview Dashboard →</h3><p class="muted small u-fe7b49">Live operational visibility across incidents, indexed documents, and integrations.</p></a>
+      </div>
+    </section>
+
+    <section id="how-it-works" class="landing-section">
+      <h2>From Incident Detection to Evidence-Based Resolution.</h2>
+      <p class="landing-lead">Every query flows through the LangGraph Self-RAG pipeline designed to prevent ungrounded guesses.</p>
+      <div class="stage-grid">
+        <div class="stage-box"><span class="k">Stage 1</span><b>Submit Query</b><span>Contextualize follow-ups with SQLite memory.</span></div>
+        <div class="stage-box"><span class="k">Stage 2</span><b>Retrieve KB</b><span>Query Pinecone <code>runbooks</code> namespace.</span></div>
+        <div class="stage-box"><span class="k">Stage 3</span><b>Grade Context</b><span>Filter retrieved chunks for relevance.</span></div>
+        <div class="stage-box"><span class="k">Stage 4</span><b>Rewrite Query</b><span>Reformulate and retry if context is weak.</span></div>
+        <div class="stage-box"><span class="k">Stage 5</span><b>Web Fallback</b><span>Query Tavily and grade web evidence.</span></div>
+        <div class="stage-box"><span class="k">Stage 6</span><b>IsSUP / IsUSE</b><span>Verify grounding &amp; usefulness; revise if needed.</span></div>
+        <div class="stage-box final"><span class="k">Stage 7</span><b>Final Response</b><span>Return cited, actionable troubleshooting steps.</span></div>
+      </div>
+    </section>
+
+    <section id="security" class="landing-section">
+      <div class="split-grid">
+        <div>
+          <h2>Built on Powerful AI and Modern Infrastructure.</h2>
+          <div class="infra-grid u-86de7a">
+            <div class="card tight"><h3>LangGraph</h3><p class="muted small">Stateful Self-RAG workflow orchestration.</p></div>
+            <div class="card tight"><h3>Gemini 3.5 Flash Lite</h3><p class="muted small">Grounded synthesis, grading, and checks.</p></div>
+            <div class="card tight"><h3>gemini-embedding-2</h3><p class="muted small">3,072-dimension vector embeddings.</p></div>
+            <div class="card tight"><h3>Pinecone</h3><p class="muted small">Serverless vector KB (<code>runbooks</code>).</p></div>
+            <div class="card tight"><h3>Tavily</h3><p class="muted small">External threat intelligence fallback.</p></div>
+            <div class="card tight"><h3>FastAPI · SQLite · Docker</h3><p class="muted small">APIs, persistent storage, hardened runtime.</p></div>
+          </div>
+        </div>
+        <div class="card">
+          <span class="pill orange u-da12f2">Security Architecture</span>
+          <h2 class="u-a2600b">Your Knowledge. Your Control.</h2>
+          <ul class="check-list">
+            <li>Scrypt-hashed passwords and HttpOnly server-side SQLite sessions</li>
+            <li>Strict Content-Security-Policy (<code>default-src 'self'</code>), CSRF Origin &amp; DNS rebinding guards</li>
+            <li>Isolated PDF/DOCX extraction subprocess (60s / 512 MB cap, no API keys)</li>
+            <li>API keys read exclusively from server environment variables &amp; redacted from logs</li>
+            <li>Persistent SQLite audit records across queries, uploads, and auth events</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="landing-section landing-cta-band">
+      <h2>Make Every Incident Investigation Count.</h2>
+      <p class="landing-lead u-bcd5e4">Bring intelligence, evidence, and operational clarity to your incident response workflow.</p>
+      <div class="hero-actions u-33d259">
+        <a href="/register" class="btn primary">Get Started</a>
+        <a href="/login" class="btn secondary">Sign In</a>
+      </div>
+    </section>
   </main>
 
-  <script src="/static/app.js"></script>
+  <footer class="landing-footer">
+    <span><strong>Enterprise Incident Response</strong> · AI-Powered Incident Response Copilot</span>
+    <span><a href="#features">Features</a> · <a href="#how-it-works">How It Works</a> · <a href="#security">Security</a> · <a href="/login">Sign In</a></span>
+  </footer>
 </body>
 </html>

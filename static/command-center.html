@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#050505">
+  <title>Incident Command Center — Enterprise Incident Response</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="stylesheet" href="/static/theme.css">
+</head>
+<body>
+  <div id="shell" class="app-shell full-height">
+    <main class="workspace-main">
+      <div class="icc-grid">
+        <section class="icc-col left" aria-label="Incidents queue">
+          <div class="u-ba5de7">
+            <h2 class="u-de0080">Incidents</h2>
+            <span id="inc-count" class="pill">0 active</span>
+          </div>
+          <input id="inc-search" class="input" type="search" placeholder="Filter by ID or title…">
+          <div class="filter-row" id="sev-filters">
+            <button type="button" class="btn primary sm pill" data-sev="All">All</button>
+            <button type="button" class="btn secondary sm pill" data-sev="Critical">Critical</button>
+            <button type="button" class="btn secondary sm pill" data-sev="High">High</button>
+            <button type="button" class="btn secondary sm pill" data-sev="Medium">Medium</button>
+          </div>
+          <button type="button" id="new-inc-btn" class="btn secondary full sm u-56f435">+ New Incident</button>
+          <div id="inc-list"></div>
+        </section>
+
+        <section class="icc-col" id="inc-detail" aria-label="Incident details"></section>
+
+        <aside class="icc-col right" aria-label="AI Copilot and evidence">
+          <div class="u-ba5de7">
+            <h2 class="u-de0080">AI Copilot &amp; Evidence</h2>
+            <a id="full-copilot-link" href="/copilot" class="small">Full Copilot</a>
+          </div>
+          <form id="icc-query-form">
+            <textarea id="icc-query" class="textarea" rows="3" placeholder="Ask Copilot about the selected incident…"></textarea>
+            <button type="submit" id="icc-query-btn" class="btn primary full sm u-8a77e5">Run Grounded Query →</button>
+          </form>
+          <div class="u-d6f2af" id="icc-copilot-out"></div>
+        </aside>
+      </div>
+    </main>
+  </div>
+
+  <div id="inc-modal" class="modal-backdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="inc-modal-title">
+      <h2 id="inc-modal-title">Create Incident</h2>
+      <div id="inc-modal-err" class="alert error u-da12f2" hidden></div>
+      <form id="inc-create-form" class="auth-form">
+        <div class="field">
+          <label for="inc-title">Title</label>
+          <input id="inc-title" class="input" required maxlength="200" placeholder="API Gateway returning 502 errors">
+        </div>
+        <div class="field">
+          <label for="inc-severity">Severity</label>
+          <select id="inc-severity" class="select">
+            <option>Critical</option>
+            <option selected>High</option>
+            <option>Medium</option>
+            <option>Low</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="inc-desc">Description</label>
+          <textarea id="inc-desc" class="textarea" rows="3" placeholder="Symptoms, affected service, alert name…"></textarea>
+        </div>
+        <div class="u-b9c63b">
+          <button type="button" id="inc-cancel" class="btn secondary">Cancel</button>
+          <button type="submit" class="btn primary">Create Incident</button>
+        </div>
+      </form>
+    </div>
+  </div>
+  <script src="/static/common.js"></script>
+  <script src="/static/pages/command-center.js"></script>
+</body>
+</html>

@@ -34,7 +34,7 @@ jobs:
       - name: Check that the container starts
         run: |
           docker run -d --name eir --security-opt no-new-privileges --cap-drop ALL -p 8000:8000 "$IMAGE:latest"
-          for path in / /api/history /api/documents; do
+          for path in / /login /api/health; do
             curl -fsS -o /dev/null --retry 15 --retry-delay 2 --retry-all-errors "http://127.0.0.1:8000$path" \
               || { docker logs eir; exit 1; }
           done

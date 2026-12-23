@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#050505">
+  <title>Evidence Explorer — Enterprise Incident Response</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="stylesheet" href="/static/theme.css">
+</head>
+<body>
+  <div id="shell" class="app-shell">
+    <main class="workspace-main">
+      <div class="page-content">
+        <div class="page-head">
+          <div>
+            <h1>Evidence Explorer</h1>
+            <p>Verify retrieved private runbook chunks and external Tavily citations. Endpoint: <code class="text-amber">GET /api/evidence</code></p>
+          </div>
+          <span id="ev-count" class="pill">0 items</span>
+        </div>
+
+        <div id="ev-filters" class="filter-row u-025c01">
+          <button type="button" class="btn primary sm pill" data-filter="all">All Sources</button>
+          <button type="button" class="btn secondary sm pill" data-filter="runbooks">Private Runbooks</button>
+          <button type="button" class="btn secondary sm pill" data-filter="web">External (Tavily)</button>
+        </div>
+
+        <div class="u-6788b4" id="ev-list"></div>
+      </div>
+    </main>
+  </div>
+  <script src="/static/common.js"></script>
+  <script src="/static/pages/evidence.js"></script>
+</body>
+</html>

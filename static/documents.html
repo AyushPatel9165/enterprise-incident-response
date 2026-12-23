@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#050505">
+  <title>Document Management — Enterprise Incident Response</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="stylesheet" href="/static/theme.css">
+</head>
+<body>
+  <div id="shell" class="app-shell">
+    <main class="workspace-main">
+      <div class="page-content">
+        <div class="page-head">
+          <div>
+            <h1>Document Management</h1>
+            <p>Ingest PDF, TXT, MD, and DOCX runbooks into Pinecone. Endpoint: <code class="text-amber">POST /api/upload</code></p>
+          </div>
+          <div class="page-actions">
+            <span id="upload-ns" class="pill orange">runbooks</span>
+          </div>
+        </div>
+
+        <section class="card">
+          <div class="u-0478ee">
+            <h2 class="u-de0080">Processing Pipeline</h2>
+            <span class="mono muted small">gemini-embedding-2 → Pinecone (3,072d)</span>
+          </div>
+          <div id="pipeline-7" class="pipeline-7">
+            <span data-s="0">1. UPLOAD</span>
+            <span data-s="1">2. LOAD</span>
+            <span data-s="2">3. EXTRACT</span>
+            <span data-s="3">4. CHUNK</span>
+            <span data-s="4">5. EMBED</span>
+            <span data-s="5">6. INDEX</span>
+            <span data-s="6">7. COMPLETE</span>
+          </div>
+        </section>
+
+        <label id="dropzone-lg" class="dropzone-lg">
+          <input id="doc-file-input" type="file" multiple accept=".pdf,.txt,.md,.docx">
+          <span class="u-075d4e">↑</span>
+          <h2 class="u-4ff818">Upload Private Runbooks &amp; SOPs</h2>
+          <p id="doc-hint" class="muted small">Supports PDF, TXT, MD, and DOCX up to 10 MB per file. Processed server-side in an isolated extractor.</p>
+          <span class="btn primary">+ Select Document</span>
+        </label>
+
+        <div class="u-5e1d25" id="upload-results"></div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr><th>Document</th><th>Type</th><th>Status</th><th>Size</th><th>Chunks</th><th>Uploaded</th></tr>
+            </thead>
+            <tbody id="doc-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </main>
+  </div>
+  <script src="/static/common.js"></script>
+  <script src="/static/pages/documents.js"></script>
+</body>
+</html>

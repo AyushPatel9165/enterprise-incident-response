@@ -207,6 +207,16 @@ def main() -> int:
     started = time.time()
     try:
         with TestClient(app, base_url="http://localhost") as client:
+            creds = {"email": "livetest@example.local", "password": "LiveTest!Password123"}
+            reg = client.post("/api/auth/register", json={"name": "Live Test", "requested_role": "admin", **creds})
+            if reg.status_code == 409:
+                login = client.post("/api/auth/login", json=creds)
+                if login.status_code != 200:
+                    result("FAIL", "Authenticate test session", f"HTTP {login.status_code}: {login.text[:200]}")
+                    raise Stop
+            elif reg.status_code != 200:
+                result("FAIL", "Register test session", f"HTTP {reg.status_code}: {reg.text[:200]}")
+                raise Stop
             test_files(client)
             test_records(client, test_workflow(client))
     except Stop:

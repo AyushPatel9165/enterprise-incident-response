@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#050505">
+  <title>Settings — Enterprise Incident Response</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="stylesheet" href="/static/theme.css">
+</head>
+<body>
+  <div id="shell" class="app-shell">
+    <main class="workspace-main">
+      <div class="page-content u-330ce2">
+        <div class="page-head">
+          <div>
+            <h1>Workspace Settings</h1>
+            <p>Manage analyst preferences and inspect server-enforced security policies. Endpoint: <code class="text-amber">PATCH /api/settings</code></p>
+          </div>
+        </div>
+
+        <div id="set-alert" class="alert u-87c136" hidden></div>
+
+        <section class="card u-87c136">
+          <h2 class="u-8ad569">Analyst Preferences</h2>
+          <div class="switch-row">
+            <div>
+              <strong class="u-003d39">Show IsSUP / IsUSE Verification Badges</strong>
+              <span class="muted small">Display grounding and usefulness status pills on AI Copilot responses.</span>
+            </div>
+            <label class="switch" aria-label="Show IsSUP and IsUSE verification badges">
+              <input id="toggle-badges" type="checkbox" checked>
+              <span class="slider"></span>
+            </label>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="u-bcb6a4">
+            <h2 class="u-1444c6">Security &amp; Environment Policy</h2>
+            <span class="pill orange">Server-Enforced</span>
+          </div>
+          <p class="muted small u-2b583d">API keys (Gemini, Pinecone, Tavily) are loaded exclusively from backend environment variables and are never stored in browser storage or client code.</p>
+          <div class="u-f6641f" id="policy-rows"></div>
+        </section>
+      </div>
+    </main>
+  </div>
+  <script src="/static/common.js"></script>
+  <script src="/static/pages/settings.js"></script>
+</body>
+</html>

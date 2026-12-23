@@ -1,20 +1,22 @@
-"""FastAPI backend: the five APIs from the architecture, plus the web UI."""
+"""FastAPI backend for Enterprise Incident Response — Complete Platform (all 15 screens)."""
 import logging
 import time
 import unicodedata
 import uuid
 from pathlib import Path
+from typing import Literal
+from urllib.parse import quote
 
 import anyio
-from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
+from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, Response, UploadFile
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app import config, ingestion, security, services
+from app import auth, config, ingestion, security, services
 from app.graph import build_graph, investigate, thread_config
-from app.memory import KeyedLocks, Store
+from app.memory import AUDIT_RETENTION_DAYS, KeyedLocks, Store
 
 
 class _HideKeys(logging.Formatter):
@@ -33,43 +35,289 @@ STATIC_DIR = config.BASE_DIR / "static"
 store = Store(config.DATABASE_PATH)
 graph = build_graph(store.checkpointer)
 
-# Chats and uploads spend seconds waiting for Gemini. With their own allowance of threads, however many
-# of them arrive, the page, the history and the documents list still load.
 SLOW_REQUESTS = anyio.CapacityLimiter(16)
-one_question_at_a_time = KeyedLocks()  # per conversation: questions sent together would overwrite each other
+one_question_at_a_time = KeyedLocks()
 
-app = FastAPI(title="Enterprise Incident Response", version="1.0.0")
+app = FastAPI(title="Enterprise Incident Response", version="2.0.0")
 app.add_middleware(security.SecurityMiddleware)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+_last_verified: dict[str, dict] = {}
 
 
 @app.exception_handler(RequestValidationError)
 async def invalid_request(request: Request, error: RequestValidationError):
-    # FastAPI's default reply repeats the whole input, and a broken character in it crashes the reply.
     detail = [{key: item[key] for key in ("type", "loc", "msg") if key in item} for item in error.errors()]
     return JSONResponse({"detail": detail}, status_code=422)
-
-
-@app.get("/", include_in_schema=False)
-def home():
-    return FileResponse(STATIC_DIR / "index.html")
-
-
-class ChatRequest(BaseModel):
-    message: str = Field(min_length=1, max_length=8000)
-    thread_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,64}$")
 
 
 def _error_text(error: Exception) -> str:
     return f"{type(error).__name__}: {config.redact(str(error))[:300]}"
 
 
+def _current_user_optional(request: Request) -> dict | None:
+    raw = request.cookies.get(auth.SESSION_COOKIE)
+    if not raw:
+        return None
+    token_hash = auth.hash_token(raw)
+    user = store.get_session_user(token_hash)
+    if not user:
+        return None
+    if auth.is_expired(user["expires_at"]):
+        store.delete_session(token_hash)
+        return None
+    return {k: user[k] for k in ("id", "name", "email", "role", "created_at")}
+
+
+def require_user(request: Request) -> dict:
+    user = _current_user_optional(request)
+    if not user:
+        raise HTTPException(401, "Sign in required.")
+    return user
+
+
+def require_admin(user: dict = Depends(require_user)) -> dict:
+    if user["role"] != "admin":
+        raise HTTPException(403, "Admin role required.")
+    return user
+
+
+def _set_session(response: Response, request: Request, user_id: str) -> None:
+    raw, token_hash = auth.new_token()
+    expires = auth.future_iso(days=auth.SESSION_TTL_DAYS)
+    store.create_session(token_hash, user_id, expires)
+    response.set_cookie(
+        key=auth.SESSION_COOKIE,
+        value=raw,
+        httponly=True,
+        samesite="lax",
+        secure=auth.is_https(request),
+        max_age=auth.SESSION_TTL_DAYS * 86400,
+        path="/",
+    )
+
+
+def _public_page(filename: str):
+    return FileResponse(STATIC_DIR / filename)
+
+
+def _protected_page(request: Request, filename: str):
+    if not _current_user_optional(request):
+        return RedirectResponse(f"/login?next={quote(request.url.path, safe='/')}", status_code=302)
+    return FileResponse(STATIC_DIR / filename)
+
+
+# --- Public & workspace HTML routes (all 15 screens) ------------------------
+
+@app.get("/", include_in_schema=False)
+def page_landing():
+    return _public_page("index.html")
+
+
+@app.get("/login", include_in_schema=False)
+def page_login():
+    return _public_page("login.html")
+
+
+@app.get("/register", include_in_schema=False)
+def page_register():
+    return _public_page("register.html")
+
+
+@app.get("/forgot-password", include_in_schema=False)
+def page_forgot_password():
+    return _public_page("forgot-password.html")
+
+
+@app.get("/reset-password", include_in_schema=False)
+def page_reset_password():
+    return _public_page("reset-password.html")
+
+
+@app.get("/overview", include_in_schema=False)
+def page_overview(request: Request):
+    return _protected_page(request, "overview.html")
+
+
+@app.get("/command-center", include_in_schema=False)
+def page_command_center(request: Request):
+    return _protected_page(request, "command-center.html")
+
+
+@app.get("/copilot", include_in_schema=False)
+def page_copilot(request: Request):
+    return _protected_page(request, "copilot.html")
+
+
+@app.get("/documents", include_in_schema=False)
+def page_documents(request: Request):
+    return _protected_page(request, "documents.html")
+
+
+@app.get("/knowledge-base", include_in_schema=False)
+def page_knowledge_base(request: Request):
+    return _protected_page(request, "knowledge-base.html")
+
+
+@app.get("/evidence", include_in_schema=False)
+def page_evidence(request: Request):
+    return _protected_page(request, "evidence.html")
+
+
+@app.get("/workflow", include_in_schema=False)
+def page_workflow(request: Request):
+    return _protected_page(request, "workflow.html")
+
+
+@app.get("/audit", include_in_schema=False)
+def page_audit(request: Request):
+    return _protected_page(request, "audit.html")
+
+
+@app.get("/integrations", include_in_schema=False)
+def page_integrations(request: Request):
+    return _protected_page(request, "integrations.html")
+
+
+@app.get("/settings", include_in_schema=False)
+def page_settings(request: Request):
+    return _protected_page(request, "settings.html")
+
+
+# --- Public health & Auth APIs ----------------------------------------------
+
+@app.get("/api/health")
+def health():
+    return {"status": "ok", "model": config.GEMINI_MODEL, "embedding_model": config.EMBEDDING_MODEL}
+
+
+class RegisterRequest(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    email: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=1, max_length=256)
+    requested_role: Literal["analyst", "admin"] = "analyst"
+
+
+class LoginRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=1, max_length=256)
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str = Field(min_length=10, max_length=256)
+    password: str = Field(min_length=1, max_length=256)
+
+
+@app.get("/api/auth/me")
+def auth_me(request: Request):
+    user = _current_user_optional(request)
+    return {"authenticated": user is not None, "user": user, "has_users": store.count_users() > 0}
+
+
+@app.post("/api/auth/register")
+def auth_register(body: RegisterRequest, request: Request, response: Response):
+    email = auth.normalize_email(body.email)
+    name = " ".join(body.name.split())
+    if not name:
+        raise HTTPException(422, "Full name is required.")
+    if not auth.valid_email(email):
+        raise HTTPException(422, "Enter a valid email address.")
+    issues = auth.password_issues(body.password)
+    if issues:
+        raise HTTPException(422, f"Password must include: {', '.join(issues)}.")
+    if store.get_user_by_email(email):
+        raise HTTPException(409, "An account with that email already exists.")
+
+    is_first = store.count_users() == 0
+    role = "admin" if is_first else "analyst"
+    note = ""
+    if not is_first and body.requested_role == "admin":
+        note = "Account created as Analyst. An admin can promote it via python -m app.manage set-role."
+
+    user = store.create_user(name, email, auth.hash_password(body.password), role)
+    _set_session(response, request, user["id"])
+    store.log("user_register", details={"role": role, "first_user": is_first}, user_email=email, status="success")
+    return {"user": user, "note": note}
+
+
+@app.post("/api/auth/login")
+def auth_login(body: LoginRequest, request: Request, response: Response):
+    email = auth.normalize_email(body.email)
+    user = store.get_user_by_email(email)
+    if not user or not auth.verify_password(body.password, user["password_hash"]):
+        store.log("login_failed", user_email=email if auth.valid_email(email) else None, status="failed")
+        raise HTTPException(401, "Invalid email or password.")
+    _set_session(response, request, user["id"])
+    safe_user = {k: user[k] for k in ("id", "name", "email", "role", "created_at")}
+    store.log("user_login", user_email=email, status="success")
+    return {"user": safe_user}
+
+
+@app.post("/api/auth/logout")
+def auth_logout(request: Request, response: Response):
+    raw = request.cookies.get(auth.SESSION_COOKIE)
+    user = _current_user_optional(request)
+    if raw:
+        store.delete_session(auth.hash_token(raw))
+    response.delete_cookie(key=auth.SESSION_COOKIE, path="/")
+    if user:
+        store.log("user_logout", user_email=user["email"], status="success")
+    return {"ok": True}
+
+
+@app.post("/api/auth/forgot-password")
+def auth_forgot_password(body: ForgotPasswordRequest):
+    email = auth.normalize_email(body.email)
+    user = store.get_user_by_email(email) if auth.valid_email(email) else None
+    if user:
+        _, token_hash = auth.new_token()
+        store.create_password_reset(token_hash, user["id"], auth.future_iso(minutes=auth.RESET_TTL_MINUTES))
+        store.log("password_reset_requested", user_email=email, status="success")
+    return {
+        "ok": True,
+        "message": (
+            "If an account exists for that email, a reset request was recorded. "
+            "SMTP email delivery is not configured on this server; an administrator can generate a "
+            "one-time reset link locally using: python -m app.manage reset-link <email>"
+        ),
+    }
+
+
+@app.post("/api/auth/reset-password")
+def auth_reset_password(body: ResetPasswordRequest):
+    issues = auth.password_issues(body.password)
+    if issues:
+        raise HTTPException(422, f"Password must include: {', '.join(issues)}.")
+    token_hash = auth.hash_token(body.token.strip())
+    record = store.get_password_reset(token_hash)
+    if not record or record.get("used_at") or auth.is_expired(record["expires_at"]):
+        raise HTTPException(400, "Reset token is invalid or expired.")
+    store.update_user_password(record["user_id"], auth.hash_password(body.password))
+    store.mark_password_reset_used(token_hash)
+    store.delete_user_sessions(record["user_id"])
+    user = store.get_user_by_id(record["user_id"])
+    store.log("password_reset_completed", user_email=user["email"] if user else None, status="success")
+    return {"ok": True, "message": "Password updated. Sign in with your new password."}
+
+
+# --- Core RAG & Platform APIs (session required) ----------------------------
+
+class ChatRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=8000)
+    thread_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,64}$")
+    incident_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,64}$")
+
+
 @app.post("/api/chat")
-async def chat(request: ChatRequest):
-    return await anyio.to_thread.run_sync(_investigate, request, limiter=SLOW_REQUESTS)
+async def chat(request: ChatRequest, user: dict = Depends(require_user)):
+    return await anyio.to_thread.run_sync(_investigate, request, user, limiter=SLOW_REQUESTS)
 
 
-def _investigate(request: ChatRequest) -> dict:
+def _investigate(request: ChatRequest, user: dict) -> dict:
     message = request.message.strip()
     if not message:
         raise HTTPException(422, "Message is empty.")
@@ -79,18 +327,31 @@ def _investigate(request: ChatRequest) -> dict:
         with one_question_at_a_time(thread_id):
             reply = investigate(graph, message, thread_id)
     except services.MissingKeyError as error:
-        store.log("chat_failed", thread_id, message, details={"error": str(error)})
+        store.log("chat_failed", thread_id, message, details={"error": str(error)}, user_email=user["email"], status="failed")
         raise HTTPException(503, str(error))
     except services.GeminiLimitError as error:
-        store.log("chat_failed", thread_id, message, details={"error": str(error)})
+        store.log("chat_failed", thread_id, message, details={"error": str(error)}, user_email=user["email"], status="failed")
         raise HTTPException(429, str(error))
     except Exception as error:
         logger.exception("Investigation failed")
-        store.log("chat_failed", thread_id, message, details={"error": _error_text(error)})
+        store.log("chat_failed", thread_id, message, details={"error": _error_text(error)}, user_email=user["email"], status="failed")
         raise HTTPException(502, f"Investigation failed. {_error_text(error)}")
 
+    duration_ms = round((time.perf_counter() - started) * 1000)
     details = reply.additional_kwargs
-    store.touch_conversation(thread_id, message)
+    store.touch_conversation(thread_id, message, user["id"])
+    if request.incident_id and store.get_incident(request.incident_id):
+        store.update_incident(request.incident_id, thread_id=thread_id)
+    store.record_workflow_run(
+        thread_id=thread_id,
+        user_id=user["id"],
+        question=message,
+        evidence_source=details["evidence_source"],
+        checks=details["checks"],
+        duration_ms=duration_ms,
+        steps=details["steps"],
+        sources=details["sources"],
+    )
     store.log(
         "chat_query",
         thread_id,
@@ -102,24 +363,25 @@ def _investigate(request: ChatRequest) -> dict:
             "search_queries": details["search_queries"],
             "actions": details["steps"],
             "model": config.GEMINI_MODEL,
-            "duration_ms": round((time.perf_counter() - started) * 1000),
+            "duration_ms": duration_ms,
         },
+        user_email=user["email"],
+        status="success",
     )
-    return {"thread_id": thread_id, "answer": reply.content, **details}
+    return {"thread_id": thread_id, "answer": reply.content, "duration_ms": duration_ms, **details}
 
 
 def _file_name(sent: str) -> str:
-    """The file's own name, without folders, control characters or broken Unicode."""
     name = Path(services.fix_unicode(sent).replace("\\", "/")).name
     return "".join(character for character in name if unicodedata.category(character) != "Cc")
 
 
 @app.post("/api/upload")
-async def upload(files: list[UploadFile] = File(...)):
-    return await anyio.to_thread.run_sync(_ingest, files, limiter=SLOW_REQUESTS)
+async def upload(files: list[UploadFile] = File(...), user: dict = Depends(require_user)):
+    return await anyio.to_thread.run_sync(_ingest, files, user, limiter=SLOW_REQUESTS)
 
 
-def _ingest(files: list[UploadFile]) -> dict:
+def _ingest(files: list[UploadFile], user: dict) -> dict:
     if len(files) > security.MAX_FILES_PER_UPLOAD:
         raise HTTPException(413, f"Upload at most {security.MAX_FILES_PER_UPLOAD} files at a time.")
     limit = config.MAX_UPLOAD_MB * 1024 * 1024
@@ -133,14 +395,20 @@ def _ingest(files: list[UploadFile]) -> dict:
             if len(data) > limit:
                 raise ValueError(f"File is larger than {config.MAX_UPLOAD_MB} MB.")
             info = ingestion.ingest_document(name, data, store)
-            store.log("document_upload", sources=[{"title": name}], details={"chunks": info["chunks"]})
+            store.log(
+                "document_upload",
+                sources=[{"title": name}],
+                details={"chunks": info["chunks"]},
+                user_email=user["email"],
+                status="success",
+            )
             results.append({"filename": name, "status": "ingested", "chunks": info["chunks"]})
         except services.MissingKeyError as error:
-            store.log("upload_failed", sources=[{"title": name}], details={"error": str(error)})
+            store.log("upload_failed", sources=[{"title": name}], details={"error": str(error)}, user_email=user["email"], status="failed")
             raise HTTPException(503, str(error))
         except Exception as error:
             logger.warning("Upload of %s failed: %s", name, error)
-            store.log("upload_failed", sources=[{"title": name}], details={"error": _error_text(error)})
+            store.log("upload_failed", sources=[{"title": name}], details={"error": _error_text(error)}, user_email=user["email"], status="failed")
             readable = isinstance(error, (ValueError, services.GeminiLimitError))
             message = config.redact(str(error)) if readable else _error_text(error)
             results.append({"filename": name, "status": "failed", "error": message})
@@ -148,21 +416,26 @@ def _ingest(files: list[UploadFile]) -> dict:
 
 
 @app.get("/api/documents")
-def documents():
+def documents(user: dict = Depends(require_user)):
     return {
         "documents": store.list_documents(),
+        "namespace": config.PINECONE_NAMESPACE,
+        "embedding_model": config.EMBEDDING_MODEL,
         "max_upload_mb": config.MAX_UPLOAD_MB,
         "missing_keys": config.missing_keys(),
     }
 
 
 @app.get("/api/history")
-def history(thread_id: str | None = None):
-    """All conversations, or one conversation's messages with ?thread_id=..."""
+def history(thread_id: str | None = None, user: dict = Depends(require_user)):
+    is_admin = user["role"] == "admin"
     if thread_id is None:
-        return {"conversations": store.list_conversations()}
-    if not store.has_conversation(thread_id):
+        return {"conversations": store.list_conversations(user_id=user["id"], is_admin=is_admin)}
+    convo = store.get_conversation(thread_id)
+    if not convo:
         raise HTTPException(404, "Conversation not found.")
+    if not is_admin and convo.get("user_id") not in (None, user["id"]):
+        raise HTTPException(403, "Not allowed to view this conversation.")
     state = graph.get_state(thread_config(thread_id))
     messages = []
     for message in state.values.get("messages", []):
@@ -174,5 +447,261 @@ def history(thread_id: str | None = None):
 
 
 @app.get("/api/audit")
-def audit(limit: int = Query(100, ge=1, le=1000)):
-    return {"logs": store.audit_logs(limit)}
+def audit(limit: int = Query(100, ge=1, le=1000), user: dict = Depends(require_user)):
+    logs = store.audit_logs(limit, user_email=user["email"], is_admin=user["role"] == "admin")
+    return {"logs": logs, "retention_days": AUDIT_RETENTION_DAYS}
+
+
+# --- Overview, Incidents, Knowledge Base, Evidence, Workflow, Integrations, Settings ---
+
+def _integrations_summary() -> list[dict]:
+    missing = set(config.missing_keys())
+    return [
+        {
+            "id": "gemini",
+            "name": "Google Gemini",
+            "description": f"{config.GEMINI_MODEL} & {config.EMBEDDING_MODEL} (3,072d) · Env: GEMINI_API_KEY",
+            "configured": "GEMINI_API_KEY" not in missing,
+            "verified": _last_verified.get("gemini"),
+        },
+        {
+            "id": "pinecone",
+            "name": "Pinecone Vector DB",
+            "description": f"Index: {config.PINECONE_INDEX} · Namespace: {config.PINECONE_NAMESPACE} · Env: PINECONE_API_KEY",
+            "configured": "PINECONE_API_KEY" not in missing,
+            "verified": _last_verified.get("pinecone"),
+        },
+        {
+            "id": "tavily",
+            "name": "Tavily Web Search",
+            "description": "External threat intelligence fallback · Env: TAVILY_API_KEY",
+            "configured": "TAVILY_API_KEY" not in missing,
+            "verified": _last_verified.get("tavily"),
+        },
+        {
+            "id": "langgraph",
+            "name": "LangGraph Self-RAG",
+            "description": "Stateful Self-RAG orchestrator with IsSUP & IsUSE verification",
+            "configured": True,
+            "verified": {"ok": True, "detail": "Workflow graph compiled", "checked_at": None},
+        },
+        {
+            "id": "fastapi",
+            "name": "FastAPI Backend",
+            "description": "REST API server · /api/health",
+            "configured": True,
+            "verified": {"ok": True, "detail": "Running", "checked_at": None},
+        },
+        {
+            "id": "sqlite",
+            "name": "SQLite & Docker",
+            "description": f"Persistent checkpoints, incidents & audit logs (WAL mode, {AUDIT_RETENTION_DAYS}d retention)",
+            "configured": True,
+            "verified": {"ok": True, "detail": "Connected", "checked_at": None},
+        },
+    ]
+
+
+@app.get("/api/overview")
+def overview(user: dict = Depends(require_user)):
+    incidents = store.list_incidents(limit=500)
+    docs = store.list_documents()
+    runs = store.list_workflow_runs(limit=20)
+    active = sum(1 for item in incidents if item["status"] != "Resolved")
+    resolved = sum(1 for item in incidents if item["status"] == "Resolved")
+    return {
+        "total_incidents": len(incidents),
+        "active_incidents": active,
+        "resolved_incidents": resolved,
+        "indexed_documents": len(docs),
+        "total_chunks": sum(doc["chunks"] for doc in docs),
+        "recent_incidents": incidents[:6],
+        "recent_runs": len(runs),
+        "missing_keys": config.missing_keys(),
+        "integrations": _integrations_summary(),
+    }
+
+
+class IncidentCreateRequest(BaseModel):
+    title: str = Field(min_length=3, max_length=200)
+    severity: Literal["Critical", "High", "Medium", "Low"] = "High"
+    description: str = Field(default="", max_length=4000)
+
+
+class IncidentUpdateRequest(BaseModel):
+    title: str | None = Field(default=None, min_length=3, max_length=200)
+    severity: Literal["Critical", "High", "Medium", "Low"] | None = None
+    status: Literal["Triage", "Investigating", "Contained", "Resolved"] | None = None
+    description: str | None = Field(default=None, max_length=4000)
+    thread_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,64}$")
+
+
+@app.get("/api/incidents")
+def list_incidents(severity: str | None = None, search: str | None = None, user: dict = Depends(require_user)):
+    items = store.list_incidents(severity=severity, search=search)
+    return {"incidents": items}
+
+
+@app.post("/api/incidents")
+def create_incident(body: IncidentCreateRequest, user: dict = Depends(require_user)):
+    incident = store.create_incident(
+        title=body.title.strip(),
+        severity=body.severity,
+        description=body.description.strip(),
+        owner_name=user["name"],
+        owner_id=user["id"],
+    )
+    store.log("incident_created", query=incident["title"], details={"incident_id": incident["id"], "severity": incident["severity"]}, user_email=user["email"])
+    return {"incident": incident}
+
+
+@app.get("/api/incidents/{incident_id}")
+def get_incident(incident_id: str, user: dict = Depends(require_user)):
+    incident = store.get_incident(incident_id)
+    if not incident:
+        raise HTTPException(404, "Incident not found.")
+    runs = store.list_workflow_runs(limit=10, thread_id=incident["thread_id"]) if incident.get("thread_id") else []
+    return {"incident": incident, "runs": runs}
+
+
+@app.patch("/api/incidents/{incident_id}")
+def update_incident(incident_id: str, body: IncidentUpdateRequest, user: dict = Depends(require_user)):
+    existing = store.get_incident(incident_id)
+    if not existing:
+        raise HTTPException(404, "Incident not found.")
+    updated = store.update_incident(
+        incident_id,
+        title=body.title.strip() if body.title else None,
+        severity=body.severity,
+        status=body.status,
+        description=body.description.strip() if body.description is not None else None,
+        thread_id=body.thread_id,
+    )
+    store.log("incident_updated", thread_id=updated.get("thread_id"), details={"incident_id": incident_id, "status": updated["status"]}, user_email=user["email"])
+    return {"incident": updated}
+
+
+class KBSearchRequest(BaseModel):
+    query: str = Field(min_length=1, max_length=500)
+
+
+@app.post("/api/kb/search")
+async def kb_search(body: KBSearchRequest, user: dict = Depends(require_user)):
+    def _search():
+        try:
+            hits = services.search_runbooks(body.query.strip())
+        except services.MissingKeyError as error:
+            raise HTTPException(503, str(error))
+        except services.GeminiLimitError as error:
+            raise HTTPException(429, str(error))
+        except Exception as error:
+            raise HTTPException(502, f"Knowledge base search failed. {_error_text(error)}")
+        store.log("kb_search", query=body.query.strip(), details={"results": len(hits)}, user_email=user["email"])
+        return {
+            "query": body.query.strip(),
+            "namespace": config.PINECONE_NAMESPACE,
+            "model": config.EMBEDDING_MODEL,
+            "top_k": config.TOP_K,
+            "results": hits,
+        }
+
+    return await anyio.to_thread.run_sync(_search, limiter=SLOW_REQUESTS)
+
+
+@app.get("/api/evidence")
+def evidence_explorer(filter: Literal["all", "runbooks", "web"] = "all", user: dict = Depends(require_user)):
+    runs = store.list_workflow_runs(limit=100)
+    items = []
+    for run in runs:
+        for source in run["sources"]:
+            kind = source.get("type", "runbook")
+            if filter == "runbooks" and kind != "runbook":
+                continue
+            if filter == "web" and kind != "web":
+                continue
+            items.append({
+                "thread_id": run["thread_id"],
+                "question": run["question"],
+                "created_at": run["created_at"],
+                "type": kind,
+                "title": source.get("title", ""),
+                "url": source.get("url"),
+                "chunk": source.get("chunk"),
+                "score": source.get("score", 0),
+                "snippet": source.get("snippet", ""),
+                "supported": run["supported"],
+                "useful": run["useful"],
+            })
+    return {"items": items, "total": len(items)}
+
+
+@app.get("/api/workflow/runs")
+def workflow_runs(limit: int = Query(30, ge=1, le=200), user: dict = Depends(require_user)):
+    return {"runs": store.list_workflow_runs(limit=limit), "model": config.GEMINI_MODEL}
+
+
+@app.get("/api/workflow/runs/{thread_id}")
+def workflow_run_detail(thread_id: str, user: dict = Depends(require_user)):
+    runs = store.list_workflow_runs(limit=20, thread_id=thread_id)
+    if not runs:
+        raise HTTPException(404, "No workflow runs found for this thread.")
+    return {"thread_id": thread_id, "runs": runs, "model": config.GEMINI_MODEL}
+
+
+@app.get("/api/integrations")
+def integrations(user: dict = Depends(require_user)):
+    return {"integrations": _integrations_summary()}
+
+
+@app.post("/api/integrations/verify")
+async def verify_integrations(user: dict = Depends(require_admin)):
+    def _verify():
+        from app import check_keys
+        checked_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        checks = {
+            "gemini": (config.GEMINI_API_KEY, check_keys.check_gemini),
+            "pinecone": (config.PINECONE_API_KEY, check_keys.check_pinecone),
+            "tavily": (config.TAVILY_API_KEY, check_keys.check_tavily),
+        }
+        for name, (key, fn) in checks.items():
+            if not key:
+                _last_verified[name] = {"ok": False, "detail": "API key not set in environment", "checked_at": checked_at}
+                continue
+            try:
+                _last_verified[name] = {"ok": True, "detail": fn(), "checked_at": checked_at}
+            except Exception as error:
+                _last_verified[name] = {"ok": False, "detail": _error_text(error), "checked_at": checked_at}
+        store.log("integrations_verified", details={k: v["ok"] for k, v in _last_verified.items()}, user_email=user["email"])
+        return {"integrations": _integrations_summary()}
+
+    return await anyio.to_thread.run_sync(_verify, limiter=SLOW_REQUESTS)
+
+
+class SettingsUpdateRequest(BaseModel):
+    show_verification_badges: bool
+
+
+@app.get("/api/settings")
+def get_settings(user: dict = Depends(require_user)):
+    return {
+        "user": user,
+        "settings": store.get_user_settings(user["id"]),
+        "policy": {
+            "audit_retention_days": AUDIT_RETENTION_DAYS,
+            "model": config.GEMINI_MODEL,
+            "embedding_model": config.EMBEDDING_MODEL,
+            "pinecone_namespace": config.PINECONE_NAMESPACE,
+            "env_keys_configured": {
+                "GEMINI_API_KEY": bool(config.GEMINI_API_KEY),
+                "PINECONE_API_KEY": bool(config.PINECONE_API_KEY),
+                "TAVILY_API_KEY": bool(config.TAVILY_API_KEY),
+            },
+        },
+    }
+
+
+@app.patch("/api/settings")
+def update_settings(body: SettingsUpdateRequest, user: dict = Depends(require_user)):
+    updated = store.save_user_settings(user["id"], body.show_verification_badges)
+    store.log("settings_updated", details={"show_verification_badges": updated["show_verification_badges"]}, user_email=user["email"])
+    return {"settings": updated}

@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#050505">
+  <title>AI Workflow Monitoring — Enterprise Incident Response</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="stylesheet" href="/static/theme.css">
+</head>
+<body>
+  <div id="shell" class="app-shell">
+    <main class="workspace-main">
+      <div class="page-content">
+        <div class="page-head">
+          <div>
+            <h1>LangGraph Self-RAG Workflow</h1>
+            <p>Node status, retries, revisions, and IsSUP/IsUSE verification from recent runs. Endpoint: <code class="text-amber">GET /api/workflow/runs</code></p>
+          </div>
+          <div class="page-actions">
+            <select id="run-select" class="select u-cd8104"></select>
+          </div>
+        </div>
+
+        <div id="node-grid" class="grid-4 u-49f14f"></div>
+
+        <section class="card">
+          <div class="u-9a76f1">
+            <h2 class="u-1444c6">Execution Trace</h2>
+            <div class="u-8baf0a" id="run-meta"></div>
+          </div>
+          <div id="run-trace"></div>
+        </section>
+      </div>
+    </main>
+  </div>
+  <script src="/static/common.js"></script>
+  <script src="/static/pages/workflow.js"></script>
+</body>
+</html>

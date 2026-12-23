@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#050505">
+  <title>AI Copilot — Enterprise Incident Response</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="stylesheet" href="/static/theme.css">
+</head>
+<body>
+  <div id="shell" class="app-shell full-height">
+    <main class="workspace-main">
+      <div class="copilot-grid">
+        <aside class="thread-pane" aria-label="Investigation threads">
+          <button type="button" id="new-thread" class="btn primary full">+ New Investigation</button>
+          <p class="muted small u-d6f2af">Recent Threads</p>
+          <ul id="thread-list" class="thread-list"></ul>
+        </aside>
+
+        <section class="chat-pane" aria-label="Grounded AI Copilot chat">
+          <div id="chat-messages" class="chat-messages" aria-live="polite"></div>
+          <div class="u-63071d" id="quick-prompts"></div>
+          <form id="copilot-form" class="chat-composer">
+            <label class="sr-only" for="copilot-input">Ask an incident question</label>
+            <textarea id="copilot-input" class="textarea" rows="2" maxlength="8000" placeholder="Ask a follow-up investigation question or describe an incident…"></textarea>
+            <button type="submit" id="copilot-send" class="btn primary">Send →</button>
+          </form>
+        </section>
+      </div>
+    </main>
+  </div>
+  <script src="/static/common.js"></script>
+  <script src="/static/pages/copilot.js"></script>
+</body>
+</html>

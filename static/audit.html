@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#050505">
+  <title>Audit Logs — Enterprise Incident Response</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="stylesheet" href="/static/theme.css">
+</head>
+<body>
+  <div id="shell" class="app-shell">
+    <main class="workspace-main">
+      <div class="page-content">
+        <div class="page-head">
+          <div>
+            <h1>Audit Logs</h1>
+            <p>Persistent SQLite audit trail (queries, uploads, auth events). Endpoint: <code class="text-amber">GET /api/audit</code></p>
+          </div>
+          <div class="page-actions">
+            <span id="audit-ret" class="pill">90 days retention</span>
+            <button type="button" id="audit-refresh" class="btn secondary sm">Refresh</button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr><th>Timestamp</th><th>Event</th><th>User</th><th>Thread ID</th><th>Query / Summary</th><th>Status</th><th>Details</th></tr>
+            </thead>
+            <tbody id="audit-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </main>
+  </div>
+  <script src="/static/common.js"></script>
+  <script src="/static/pages/audit.js"></script>
+</body>
+</html>

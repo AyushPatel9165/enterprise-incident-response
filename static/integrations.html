@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#050505">
+  <title>Integrations — Enterprise Incident Response</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="stylesheet" href="/static/theme.css">
+</head>
+<body>
+  <div id="shell" class="app-shell">
+    <main class="workspace-main">
+      <div class="page-content">
+        <div class="page-head">
+          <div>
+            <h1>API &amp; Infrastructure Integrations</h1>
+            <p>Credentials are managed exclusively via server environment variables. Endpoint: <code class="text-amber">GET /api/integrations</code></p>
+          </div>
+          <div class="page-actions">
+            <button type="button" id="verify-btn" class="btn primary" hidden>Verify Connections</button>
+          </div>
+        </div>
+
+        <div id="int-alert" class="alert u-87c136" hidden></div>
+        <div id="int-grid" class="grid-3"></div>
+      </div>
+    </main>
+  </div>
+  <script src="/static/common.js"></script>
+  <script src="/static/pages/integrations.js"></script>
+</body>
+</html>
