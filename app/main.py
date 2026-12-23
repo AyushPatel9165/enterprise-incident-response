@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app import config, ingestion, services
+from app import config, ingestion, security, services
 from app.graph import build_graph, investigate, thread_config
 from app.memory import Store
 
@@ -21,6 +21,7 @@ store = Store(config.DATABASE_PATH)
 graph = build_graph(store.checkpointer)
 
 app = FastAPI(title="Enterprise Incident Response", version="1.0.0")
+app.add_middleware(security.SecurityMiddleware)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
@@ -79,6 +80,8 @@ def chat(request: ChatRequest):
 
 @app.post("/api/upload")
 def upload(files: list[UploadFile] = File(...)):
+    if len(files) > security.MAX_FILES_PER_UPLOAD:
+        raise HTTPException(413, f"Upload at most {security.MAX_FILES_PER_UPLOAD} files at a time.")
     limit = config.MAX_UPLOAD_MB * 1024 * 1024
     results = []
     for file in files:

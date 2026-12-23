@@ -1,0 +1,111 @@
+"""Protection against hostile web pages and oversized requests. The app itself has no login."""
+import ipaddress
+from urllib.parse import urlsplit
+
+from starlette.datastructures import Headers, MutableHeaders
+from starlette.exceptions import HTTPException
+from starlette.responses import JSONResponse
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from app import config
+
+MAX_FILES_PER_UPLOAD = 20
+MAX_UPLOAD_REQUEST_MB = config.MAX_UPLOAD_MB * 10
+MAX_UPLOAD_REQUEST = (MAX_UPLOAD_REQUEST_MB + 1) * 1024 * 1024  # + 1 MB for multipart headers
+MAX_OTHER_REQUEST = 1024 * 1024
+
+# Extra host names to accept over plain HTTP. localhost, IP addresses and HTTPS work without this.
+TRUSTED_HOSTS: set[str] = set()
+
+SECURITY_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+    ),
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "same-origin",
+}
+DOCS_PATHS = ("/docs", "/redoc")  # FastAPI's API docs load scripts from a CDN, which the policy would block
+
+
+def host_allowed(headers: Headers, scheme: str) -> bool:
+    """Block "DNS rebinding": a web page pointing its own domain name at this machine to read data.
+
+    That needs a public domain name and plain HTTP (over HTTPS the certificate would not match).
+    A page can send X-Forwarded-Proto itself, so a request carrying it does not count as HTTPS.
+    """
+    if scheme == "https" and "x-forwarded-proto" not in headers:
+        return True
+    host = headers.get("host", "").lower()
+    if host in TRUSTED_HOSTS:
+        return True
+    try:
+        name = urlsplit(f"//{host}").hostname or ""
+        if "." not in name and ":" not in name:  # localhost or a computer name, never a public domain
+            return True
+        ipaddress.ip_address(name)
+    except ValueError:
+        return False
+    return True
+
+
+def origin_allowed(headers: Headers) -> bool:
+    """Block other websites from sending chats or uploads through the visitor's browser."""
+    origin = headers.get("origin")
+    if origin is None:  # curl and scripts; browsers always send it on cross-site requests
+        return True
+    try:
+        netloc = urlsplit(origin).netloc.lower()
+    except ValueError:
+        return False
+    return netloc != "" and (netloc == headers.get("host", "").lower() or netloc in TRUSTED_HOSTS)
+
+
+class SecurityMiddleware:
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        headers = Headers(scope=scope)
+        path = scope["path"]
+
+        async def send_with_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                response_headers = MutableHeaders(scope=message)
+                for name, value in SECURITY_HEADERS.items():
+                    if not (name == "Content-Security-Policy" and path in DOCS_PATHS):
+                        response_headers.setdefault(name, value)
+            await send(message)
+
+        if path == "/api/upload":
+            limit, too_large = MAX_UPLOAD_REQUEST, (
+                f"Upload is larger than {MAX_UPLOAD_REQUEST_MB} MB. Add fewer files at a time."
+            )
+        else:
+            limit, too_large = MAX_OTHER_REQUEST, "Request is too large."
+
+        refusal = None
+        if not host_allowed(headers, scope.get("scheme", "http")):
+            refusal = 403, "This address is not allowed. Open the app by localhost, its IP address or HTTPS."
+        elif scope["method"] not in ("GET", "HEAD", "OPTIONS") and not origin_allowed(headers):
+            refusal = 403, "Requests from other websites are not allowed."
+        elif int(headers.get("content-length") or 0) > limit:
+            refusal = 413, too_large
+        if refusal:
+            response = JSONResponse({"detail": refusal[1]}, status_code=refusal[0])
+            await response(scope, receive, send_with_headers)
+            return
+
+        received = 0
+
+        async def limited_receive() -> Message:  # a chunked request has no Content-Length
+            nonlocal received
+            message = await receive()
+            received += len(message.get("body", b""))
+            if received > limit:
+                raise HTTPException(413, too_large)
+            return message
+
+        await self.app(scope, limited_receive, send_with_headers)

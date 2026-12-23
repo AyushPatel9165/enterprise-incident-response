@@ -87,6 +87,16 @@ Only the three API keys are needed; every other setting has a default. Write val
 
 Interactive API docs are at `/docs`.
 
+## Security
+**There is no login** (the design has none). Anyone who can open the app can upload or replace documents, read conversations and use up your API limits, so keep it on your own computer or behind a firewall.
+
+Built in:
+- Requests sent from other websites are refused.
+- Over plain HTTP the app answers only to `localhost`, IP addresses and computer names, so another website cannot read it through your browser (DNS rebinding). With a domain name, use HTTPS.
+- One upload takes at most 20 files and 100 MB in total, 10 MB per file. A document can have up to 1,000,000 characters (about 400 pages).
+- PDF and DOCX files are read in a separate process limited to 60 seconds and 512 MB (the memory limit applies on Linux, including Docker), so a crafted file cannot crash the app.
+- Browser security headers; model output and web results are shown as text, never as HTML.
+
 ## Docker
 Every push to `main` builds the image with GitHub Actions (`.github/workflows/docker.yml`), checks that the container starts, and publishes `ghcr.io/ayushpatel9165/enterprise-incident-response:latest`.
 
@@ -99,7 +109,7 @@ To build it yourself instead: `docker build -t enterprise-incident-response .`
 The `eir-data` volume keeps memory and audit logs across restarts.
 
 ## Deploy on DigitalOcean
-> **Security:** the design has no login. Anyone who can reach the app can use up your API limits and read conversations. With a DigitalOcean Cloud Firewall, allow only your IP or VPN on the port the app uses (80, or 443 with HTTPS). Leave SSH (port 22) reachable, or the [Droplet Console](https://docs.digitalocean.com/products/droplets/how-to/connect-with-console/) stops working.
+> **Security:** the design has no login. Anyone who can reach the app can use up your API limits, read conversations and add documents. With a DigitalOcean Cloud Firewall, allow only your IP or VPN on the port the app uses (80, or 443 with HTTPS). Leave SSH (port 22) reachable, or the [Droplet Console](https://docs.digitalocean.com/products/droplets/how-to/connect-with-console/) stops working.
 
 1. Create a Droplet from the **Docker on Ubuntu** Marketplace image.
 2. On the Droplet, create `.env` (`nano .env`, same names as `.env.example`), check the keys with `docker run --rm --env-file .env ghcr.io/ayushpatel9165/enterprise-incident-response python -m app.check_keys`, then run the `docker run` command from the Docker section.
@@ -134,6 +144,8 @@ To update the app or reload `.env` later, run `docker rm -f eir` and then the la
 app/main.py        FastAPI: chat, upload, documents, history, audit APIs
 app/graph.py       LangGraph Self-RAG workflow
 app/ingestion.py   load → chunk (1,000 / 200) → embed → Pinecone
+app/extract.py     reads PDF and DOCX in a separate, limited process
+app/security.py    blocks cross-site requests and oversized requests; security headers
 app/memory.py      SQLite: checkpoints, documents, audit log
 app/services.py    Gemini, Pinecone and Tavily calls
 app/check_keys.py  checks the three keys against the real services
@@ -145,4 +157,5 @@ sample_docs/       demo runbook, SOP and postmortem
 
 ## Limitations
 - Scanned or image-only PDFs are not supported (no OCR).
+- Documents over 1,000,000 characters must be split.
 - Files that need a password to open are not supported. PDFs that only restrict printing or copying work.

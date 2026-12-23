@@ -1,19 +1,21 @@
 """Ingestion pipeline: load document -> chunk (1,000 / 200) -> embed -> Pinecone."""
 import codecs
 import hashlib
+import json
+import logging
 import re
-from io import BytesIO
+import subprocess
+import sys
+import threading
 from pathlib import Path
 
-from docx import Document as DocxDocument
-from docx.table import Table
-from pypdf import PdfReader
-from pypdf.errors import FileNotDecryptedError
-
-from app import config, services
+from app import config, extract, services
 from app.memory import Store, now
 
+logger = logging.getLogger(__name__)
+
 SUPPORTED_EXTENSIONS = (".pdf", ".txt", ".md", ".docx")
+_readers = threading.Semaphore(2)  # each reader may use extract.MAX_READ_MEMORY
 
 
 def decode_text(data: bytes) -> str:
@@ -23,19 +25,24 @@ def decode_text(data: bytes) -> str:
     return data.decode("utf-8-sig", errors="replace")
 
 
-def _read_pdf(data: bytes) -> str:
-    # PDFs that only restrict printing or copying open without a password.
-    return "\n\n".join(page.extract_text() or "" for page in PdfReader(BytesIO(data)).pages)
-
-
-def _read_docx(data: bytes) -> str:
-    lines = []
-    for block in DocxDocument(BytesIO(data)).iter_inner_content():
-        if isinstance(block, Table):
-            lines.extend(" | ".join(cell.text.strip() for cell in row.cells) for row in block.rows)
-        else:
-            lines.append(block.text)
-    return "\n".join(lines)
+def _read_in_child(extension: str, data: bytes) -> dict:
+    """Run app.extract, so a crafted file cannot crash or freeze the app."""
+    try:
+        with _readers:
+            child = subprocess.run(
+                [sys.executable, "-m", "app.extract", extension],
+                input=data,
+                capture_output=True,
+                cwd=config.BASE_DIR,
+                timeout=extract.MAX_READ_SECONDS,
+            )
+    except subprocess.TimeoutExpired:
+        return {"error": "too big"}
+    try:
+        return json.loads(child.stdout)
+    except ValueError:  # it ran out of memory or was stopped before it could answer
+        logger.warning("Reading a file failed (exit %s): %s", child.returncode, child.stderr[-500:])
+        return {"error": "too big"}
 
 
 def extract_text(filename: str, data: bytes) -> str:
@@ -43,16 +50,18 @@ def extract_text(filename: str, data: bytes) -> str:
     if extension not in SUPPORTED_EXTENSIONS:
         raise ValueError("Unsupported file type. Use PDF, TXT, MD or DOCX.")
     if extension in (".txt", ".md"):
-        return decode_text(data)
-    try:
-        return _read_pdf(data) if extension == ".pdf" else _read_docx(data)
-    except FileNotDecryptedError as error:
-        raise ValueError("This PDF needs a password to open. Upload a copy without the password.") from error
-    except Exception as error:
-        kind = extension[1:].upper()
-        raise ValueError(
-            f"Could not read this {kind} file. It may be damaged or password-protected ({type(error).__name__})."
-        ) from error
+        text = decode_text(data)
+        result = {"text": text} if len(text) <= extract.MAX_TEXT_CHARS else {"error": "too big"}
+    else:
+        result = _read_in_child(extension, data)
+    if "text" in result:
+        return result["text"]
+    kind = extension[1:].upper()
+    if result["error"] == "password":
+        raise ValueError("This PDF needs a password to open. Upload a copy without the password.")
+    if result["error"] == "too big":
+        raise ValueError(f"This {kind} file is too big to read. Split it into smaller documents.")
+    raise ValueError(f"Could not read this {kind} file. It may be damaged or password-protected ({result['error']}).")
 
 
 def clean_text(text: str) -> str:

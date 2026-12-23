@@ -90,14 +90,17 @@ function escapeHtml(text) {
 
 function inlineMarkdown(text) {
   const codes = []; // set inline code aside so bold etc. also work around it
+  const urls = []; // and link addresses, so a "[1]" inside one does not become a citation
   return escapeHtml(text)
     .replace(/`([^`]+)`/g, (_, code) => `\u0000${codes.push(code) - 1}\u0000`)
-    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)\u0000]+)\)/g, (_, label, url) =>
+      `<a href="\u0002${urls.push(url) - 1}\u0002" target="_blank" rel="noopener noreferrer">${label}</a>`)
     .replace(/\[([1-9]\d?(?:\s*,\s*[1-9]\d?)*)\]/g, (_, numbers) => numbers.split(",")
       .map((n) => `<button type="button" class="cite" data-n="${n.trim()}" title="Show source ${n.trim()}">${n.trim()}</button>`)
       .join(""))
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
     .replace(/(^|[\s(])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>")
+    .replace(/\u0002(\d+)\u0002/g, (_, i) => urls[i])
     .replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${codes[i]}</code>`);
 }
 
