@@ -4,3 +4,4 @@ __pycache__/
 *.pyc
 .venv/
 .git/
+live_test_report.txt

@@ -2,6 +2,7 @@
 import json
 import sqlite3
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -37,17 +38,30 @@ def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def _connect(path: Path) -> sqlite3.Connection:
+    """Open the database in WAL mode, also when several app processes are creating it at once."""
+    db = sqlite3.connect(path, check_same_thread=False, timeout=30)
+    for attempt in range(100):
+        try:
+            db.execute("PRAGMA journal_mode=WAL")  # SQLite does not wait for a lock here
+            break
+        except sqlite3.OperationalError:
+            if attempt == 99:
+                raise
+            time.sleep(0.1)
+    return db
+
+
 class Store:
     def __init__(self, path: Path):
         path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
-        self._db = sqlite3.connect(path, check_same_thread=False, timeout=30)
+        self._db = _connect(path)
         self._db.row_factory = sqlite3.Row
         with self._lock:
-            self._db.execute("PRAGMA journal_mode=WAL")
             self._db.executescript(SCHEMA)
         # LangGraph gets its own connection; SqliteSaver guards it with its own lock.
-        self.checkpointer = SqliteSaver(sqlite3.connect(path, check_same_thread=False, timeout=30))
+        self.checkpointer = SqliteSaver(_connect(path))
         self.checkpointer.setup()
 
     def _run(self, sql: str, params: tuple = ()) -> list[dict]:

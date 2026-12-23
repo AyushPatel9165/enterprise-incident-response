@@ -40,7 +40,7 @@ LangGraph · Google Gemini (`gemini-3.5-flash-lite`, `gemini-embedding-2`) · Pi
 - One question makes about 5 model calls, so expect about 3 questions a minute and 100 a day. At the per-minute limit the app waits and carries on; at the daily limit it says so. The daily limit resets at midnight US Pacific time.
 
 ## Run locally
-Tested with Python 3.13, 3.14 and 3.15.
+Tested with Python 3.13, 3.14 and 3.15 on Linux and Windows.
 
 ```bash
 git clone https://github.com/AyushPatel9165/enterprise-incident-response.git
@@ -51,10 +51,13 @@ pip install -r requirements.txt
 cp .env.example .env               # Windows: copy .env.example .env
 # add your Gemini, Pinecone and Tavily API keys to .env
 python -m app.check_keys           # each of the three lines should say OK
+python -m app.live_test            # optional: tests everything end to end with your keys
 uvicorn app.main:app
 ```
 
 Open http://localhost:8000, upload the files in `sample_docs/`, then ask a question.
+
+`app.live_test` uploads the sample documents and asks one question for each path of the workflow. It takes about 5 minutes and about 50 of the free daily model requests, and saves the results to `live_test_report.txt` (without keys). Its documents and conversations stay in the app.
 
 The app creates the Pinecone index on first use. **Do not create it by hand in the Pinecone console**: console-made indexes can use Pinecone's document schema, which rejects these uploads.
 
@@ -74,7 +77,7 @@ Only the three API keys are needed; every other setting has a default. Write val
 | `TOP_K` | `5` | passages or web results per search |
 | `MAX_UPLOAD_MB` | `10` | per file |
 | `DATA_DIR` | `./data` | SQLite database |
-| `WEB_CONCURRENCY` | `1` | app processes in Docker (a uvicorn setting); raise it on a bigger Droplet |
+| `WEB_CONCURRENCY` | `1` | app processes in Docker (a uvicorn setting); raise it on a bigger Droplet. Keep it at 1 when running directly on Windows, where uvicorn's multi-process mode can leave requests hanging |
 
 ## API
 | Method | Path | Purpose |
@@ -94,7 +97,7 @@ Built in:
 - Requests sent from other websites are refused.
 - Over plain HTTP the app answers only to `localhost`, IP addresses and computer names, so another website cannot read it through your browser (DNS rebinding). With a domain name, use HTTPS.
 - One upload takes at most 20 files and 100 MB in total, 10 MB per file. A document can have up to 1,000,000 characters (about 400 pages).
-- PDF and DOCX files are read in a separate process limited to 60 seconds and 512 MB (the memory limit applies on Linux, including Docker), so a crafted file cannot crash the app.
+- PDF and DOCX files are read in a separate process limited to 60 seconds and 512 MB, so a crafted file cannot crash the app.
 - Browser security headers; model output and web results are shown as text, never as HTML.
 
 ## Docker
@@ -149,6 +152,7 @@ app/security.py    blocks cross-site requests and oversized requests; security h
 app/memory.py      SQLite: checkpoints, documents, audit log
 app/services.py    Gemini, Pinecone and Tavily calls
 app/check_keys.py  checks the three keys against the real services
+app/live_test.py   end-to-end test with the real services
 app/config.py      settings
 static/            Incident Command Center UI
 sample_docs/       demo runbook, SOP and postmortem
