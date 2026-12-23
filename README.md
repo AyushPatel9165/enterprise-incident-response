@@ -50,6 +50,7 @@ source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 cp .env.example .env               # Windows: copy .env.example .env
 # add your Gemini, Pinecone and Tavily API keys to .env
+python -m app.check_keys           # each of the three lines should say OK
 uvicorn app.main:app
 ```
 
@@ -58,7 +59,7 @@ Open http://localhost:8000, upload the files in `sample_docs/`, then ask a quest
 The app creates the Pinecone index on first use. **Do not create it by hand in the Pinecone console**: console-made indexes can use Pinecone's document schema, which rejects these uploads.
 
 ## Settings (`.env`)
-Write values without quotes: Docker's `--env-file` treats quotes as part of the value.
+Only the three API keys are needed; every other setting has a default. Write values without quotes: Docker's `--env-file` treats quotes as part of the value.
 
 | Variable | Default | Notes |
 |---|---|---|
@@ -135,6 +136,7 @@ app/graph.py       LangGraph Self-RAG workflow
 app/ingestion.py   load → chunk (1,000 / 200) → embed → Pinecone
 app/memory.py      SQLite: checkpoints, documents, audit log
 app/services.py    Gemini, Pinecone and Tavily calls
+app/check_keys.py  checks the three keys against the real services
 app/config.py      settings
 static/            Incident Command Center UI
 sample_docs/       demo runbook, SOP and postmortem
