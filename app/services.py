@@ -1,5 +1,6 @@
 """The only external services the app uses: OpenAI, Pinecone and Tavily."""
 import threading
+import time
 from functools import lru_cache
 
 from openai import OpenAI
@@ -78,6 +79,10 @@ def _connect_index():
             )
         except ConflictError:  # another process created it first
             pass
+    for _ in range(60):  # a new index, maybe still being created by another process, takes a moment
+        if client.describe_index(config.PINECONE_INDEX).status.ready:
+            break
+        time.sleep(1)
     return client.index(name=config.PINECONE_INDEX)
 
 

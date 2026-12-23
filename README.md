@@ -67,6 +67,7 @@ Write values without quotes: Docker's `--env-file` treats quotes as part of the 
 | `TOP_K` | `5` | passages or web results per search |
 | `MAX_UPLOAD_MB` | `10` | per file |
 | `DATA_DIR` | `./data` | SQLite database |
+| `WEB_CONCURRENCY` | `1` | app processes in Docker (a uvicorn setting); raise it on a bigger Droplet |
 
 ## API
 | Method | Path | Purpose |
