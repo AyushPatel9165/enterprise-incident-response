@@ -91,7 +91,7 @@ To build it yourself instead: `docker build -t enterprise-incident-response .`
 The `eir-data` volume keeps memory and audit logs across restarts.
 
 ## Deploy on DigitalOcean
-> **Security:** the design has no login. Anyone who can reach the app can use your API credit and read conversations. Allow only your IP or VPN on ports 80 and 443 with a DigitalOcean Cloud Firewall. Leave SSH (port 22) reachable, or the [Droplet Console](https://docs.digitalocean.com/products/droplets/how-to/connect-with-console/) stops working.
+> **Security:** the design has no login. Anyone who can reach the app can use your API credit and read conversations. With a DigitalOcean Cloud Firewall, allow only your IP or VPN on the port the app uses (80, or 443 with HTTPS). Leave SSH (port 22) reachable, or the [Droplet Console](https://docs.digitalocean.com/products/droplets/how-to/connect-with-console/) stops working.
 
 1. Create a Droplet from the **Docker on Ubuntu** Marketplace image.
 2. On the Droplet, create `.env` (`nano .env`, same names as `.env.example`), then run the `docker run` command from the Docker section.
@@ -100,21 +100,26 @@ The `eir-data` volume keeps memory and audit logs across restarts.
 After editing `.env`, or to update to a newer image: `docker pull ghcr.io/ayushpatel9165/enterprise-incident-response`, then `docker rm -f eir`, then run the same command again (`docker restart` does not reload `.env`).
 
 ### HTTPS on port 443
-Point a domain at the Droplet and keep port 80 open to the internet while certbot runs.
+[Let's Encrypt](https://letsencrypt.org/2026/03/11/shorter-certs-certbot) issues free certificates for a Droplet's IP address as well as for a domain; running certbot with these options accepts its [terms](https://letsencrypt.org/repository/). Port 80 must be open to the internet while the certificate is issued **and at every renewal** (only certbot listens there; the app is on 443).
+
+Run on the Droplet, in the folder that has `.env`:
 ```bash
 docker rm -f eir
-sudo ufw allow 80/tcp     # the "Docker on Ubuntu" Droplet firewall (UFW) blocks port 80 by default
-sudo apt update && sudo apt install -y certbot
-sudo certbot certonly --standalone -d your-domain.com
-mkdir -p ~/certs
-sudo cp -L /etc/letsencrypt/live/your-domain.com/{fullchain,privkey}.pem ~/certs/
-sudo chown 10001 ~/certs/*.pem
+docker run --rm -p 80:80 -v /etc/letsencrypt:/etc/letsencrypt certbot/certbot certonly --standalone \
+  --agree-tos --register-unsafely-without-email --cert-name eir \
+  --preferred-profile shortlived --ip-address DROPLET_IP      # with a domain, use instead: -d your-domain.com
+mkdir -p /opt/eir-certs
+cp -L /etc/letsencrypt/live/eir/{fullchain,privkey}.pem /opt/eir-certs/ && chown -R 10001 /opt/eir-certs
 docker run -d --name eir --restart unless-stopped --env-file .env \
-  -v eir-data:/srv/data -v ~/certs:/certs:ro -p 443:8443 ghcr.io/ayushpatel9165/enterprise-incident-response \
+  -v eir-data:/srv/data -v /opt/eir-certs:/certs:ro -p 443:8443 ghcr.io/ayushpatel9165/enterprise-incident-response \
   uvicorn app.main:app --host 0.0.0.0 --port 8443 \
   --ssl-keyfile /certs/privkey.pem --ssl-certfile /certs/fullchain.pem
 ```
-After `sudo certbot renew` (certificates last 90 days), copy the files again and restart the container.
+A certificate for an IP address lasts 6 days, so renew automatically: run `nano /etc/cron.d/eir-cert` and add this single line.
+```
+17 */12 * * * root docker run --rm -p 80:80 -v /etc/letsencrypt:/etc/letsencrypt certbot/certbot renew -q; cmp -s /etc/letsencrypt/live/eir/fullchain.pem /opt/eir-certs/fullchain.pem || { cp -L /etc/letsencrypt/live/eir/fullchain.pem /etc/letsencrypt/live/eir/privkey.pem /opt/eir-certs/; chown -R 10001 /opt/eir-certs; docker restart eir; }
+```
+To update the app or reload `.env` later, run `docker rm -f eir` and then the last `docker run` command again.
 
 ## Project structure
 ```
