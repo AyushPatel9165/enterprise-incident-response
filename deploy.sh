@@ -12,6 +12,7 @@
 #   SSH_KEY      Path to SSH private key (optional)
 #   REMOTE_DIR   App directory holding .env on the Droplet (default: /opt/eir)
 #   ENV_FILE     Local .env file to upload only if remote .env does not exist yet (default: .env)
+#   CERT_EMAIL   Optional email for Let's Encrypt expiry notifications
 
 set -euo pipefail
 
@@ -20,6 +21,7 @@ SSH_USER="${SSH_USER:-root}"
 SSH_KEY="${SSH_KEY:-}"
 REMOTE_DIR="${REMOTE_DIR:-/opt/eir}"
 ENV_FILE="${ENV_FILE:-.env}"
+CERT_EMAIL="${CERT_EMAIL:-}"
 CONTAINER="eir"
 VOLUME="eir-data"
 CERT_DIR="/opt/eir-certs"
@@ -106,12 +108,22 @@ else
     APP_URL="https://${MODE}"
   fi
 
+  if [[ -n "$CERT_EMAIL" ]]; then
+    if [[ ! "$CERT_EMAIL" =~ ^[^[:space:]@\'\"\\]+@[^[:space:]@\'\"\\]+\.[^[:space:]@\'\"\\]+$ ]]; then
+      echo "Error: CERT_EMAIL must be a valid email address (got: $CERT_EMAIL)" >&2
+      exit 2
+    fi
+    EMAIL_FLAG="--email '$CERT_EMAIL'"
+  else
+    EMAIL_FLAG="--register-unsafely-without-email"
+  fi
+
   echo "==> Configuring Let's Encrypt TLS certificate and starting ${CONTAINER} on port 443"
   ssh "${SSH_OPTS[@]}" "$TARGET" "set -euo pipefail
     docker rm -f '$CONTAINER' >/dev/null 2>&1 || true
     if [ ! -f /etc/letsencrypt/live/eir/fullchain.pem ]; then
       docker run --rm -p 80:80 -v /etc/letsencrypt:/etc/letsencrypt certbot/certbot certonly --standalone \
-        --agree-tos --register-unsafely-without-email --cert-name eir \
+        --agree-tos ${EMAIL_FLAG} --cert-name eir \
         ${CERT_FLAG}
     fi
     mkdir -p '$CERT_DIR'
@@ -135,7 +147,7 @@ fi
 echo "==> Done: ${APP_URL}"
 echo ""
 echo "Firewall reminder (DigitalOcean Cloud Firewall — ufw alone does not cover Docker ports):"
-echo "  - There is NO login in this app: restrict port 80/443 to your IP or VPN."
+echo "  - Built-in login and role-based access are enabled; still restrict port 80/443 to your IP/VPN or use HTTPS."
 if [[ "$MODE" != "http" ]]; then
   echo "  - Port 80 must stay reachable by Let's Encrypt for certificate issuance and renewal."
 fi

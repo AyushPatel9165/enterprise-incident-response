@@ -18,8 +18,8 @@
     ["06 · FALLBACK", "Tavily Search", ["tavily web search"]],
     ["07 · GRADE WEB", "Grade Web Evidence", ["grade web evidence"]],
     ["08 · GENERATE", "Gemini Generation", ["generate answer", "regenerate answer"]],
-    ["09 · ISUP", "IsSUP Grounding Check", ["issup:"]],
-    ["10 · IUSE", "IsUSE Usefulness Check", ["iuse:"]],
+    ["09 · ISSUP", "IsSUP Grounding Check", ["issup:"]],
+    ["10 · ISUSE", "IsUSE Usefulness Check", ["isuse:"]],
     ["11 · REVISE", "Revise Answer", ["revise answer"]],
     ["12 · END", "Final Grounded Response", ["final response"]],
   ];

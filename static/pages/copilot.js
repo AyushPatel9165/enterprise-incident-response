@@ -90,6 +90,12 @@
       }
     }
 
+    const steps = details?.steps || [];
+    const stepsDrawer = el("div", { class: "steps-drawer", hidden: true },
+      steps.length
+        ? el("ol", { class: "timeline" }, ...steps.map((s) => el("li", { text: s })))
+        : el("p", { class: "muted small", text: "No workflow trace recorded." }));
+
     const card = el("div", { class: "resp-card" },
       el("div", { class: "resp-head" },
         el("span", { class: "resp-head-title" }, shieldLogo(18), "Grounded Investigation Response"),
@@ -97,7 +103,10 @@
       body,
       details ? el("div", { class: "resp-foot" },
         el("span", { class: `pill ${details.evidence_source === "runbooks" ? "orange" : details.evidence_source === "web" ? "warn" : ""}`, text: SOURCE_LABELS[details.evidence_source] || details.evidence_source }),
-        el("button", { type: "button", class: "btn ghost sm text-primary", text: `View ${sources.length} grounded citation${sources.length === 1 ? "" : "s"} →`, onclick: () => { if (!drawer.hidden) drawer.hidden = true; else populateDrawer(null); } })) : null,
+        el("div", { class: "action-pair" },
+          steps.length ? el("button", { type: "button", class: "btn ghost sm", text: `Workflow trace (${steps.length})`, onclick: () => { stepsDrawer.hidden = !stepsDrawer.hidden; } }) : null,
+          el("button", { type: "button", class: "btn ghost sm text-primary", text: `View ${sources.length} grounded citation${sources.length === 1 ? "" : "s"} →`, onclick: () => { if (!drawer.hidden) drawer.hidden = true; else populateDrawer(null); } }))) : null,
+      stepsDrawer,
       drawer);
     messagesEl.append(el("article", { class: "msg" }, card));
   }

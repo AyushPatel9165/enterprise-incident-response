@@ -1,4 +1,6 @@
 """FastAPI backend for Enterprise Incident Response — Complete Platform (all 15 screens)."""
+import csv
+import io
 import logging
 import time
 import unicodedata
@@ -218,8 +220,19 @@ def auth_me(request: Request):
     return {"authenticated": user is not None, "user": user, "has_users": store.count_users() > 0}
 
 
+def _check_rate_limit(key: str, max_calls: int, window_seconds: int) -> None:
+    retry_after = security.auth_limiter.check(key, max_calls, window_seconds)
+    if retry_after:
+        raise HTTPException(
+            429,
+            "Too many attempts. Please wait and try again.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+
 @app.post("/api/auth/register")
 def auth_register(body: RegisterRequest, request: Request, response: Response):
+    _check_rate_limit(f"register:{security.client_ip(request)}", 10, 900)
     email = auth.normalize_email(body.email)
     name = " ".join(body.name.split())
     if not name:
@@ -246,7 +259,10 @@ def auth_register(body: RegisterRequest, request: Request, response: Response):
 
 @app.post("/api/auth/login")
 def auth_login(body: LoginRequest, request: Request, response: Response):
+    ip = security.client_ip(request)
     email = auth.normalize_email(body.email)
+    _check_rate_limit(f"login-ip:{ip}", 20, 300)
+    _check_rate_limit(f"login:{ip}:{email}", 10, 300)
     user = store.get_user_by_email(email)
     if not user or not auth.verify_password(body.password, user["password_hash"]):
         store.log("login_failed", user_email=email if auth.valid_email(email) else None, status="failed")
@@ -270,8 +286,11 @@ def auth_logout(request: Request, response: Response):
 
 
 @app.post("/api/auth/forgot-password")
-def auth_forgot_password(body: ForgotPasswordRequest):
+def auth_forgot_password(body: ForgotPasswordRequest, request: Request):
+    ip = security.client_ip(request)
     email = auth.normalize_email(body.email)
+    _check_rate_limit(f"forgot-ip:{ip}", 10, 900)
+    _check_rate_limit(f"forgot-email:{email}", 5, 900)
     user = store.get_user_by_email(email) if auth.valid_email(email) else None
     if user:
         _, token_hash = auth.new_token()
@@ -288,7 +307,8 @@ def auth_forgot_password(body: ForgotPasswordRequest):
 
 
 @app.post("/api/auth/reset-password")
-def auth_reset_password(body: ResetPasswordRequest):
+def auth_reset_password(body: ResetPasswordRequest, request: Request):
+    _check_rate_limit(f"reset-ip:{security.client_ip(request)}", 10, 900)
     issues = auth.password_issues(body.password)
     if issues:
         raise HTTPException(422, f"Password must include: {', '.join(issues)}.")
@@ -426,6 +446,40 @@ def documents(user: dict = Depends(require_user)):
     }
 
 
+@app.delete("/api/documents/{doc_id}")
+async def delete_document(doc_id: str, user: dict = Depends(require_admin)):
+    def _delete():
+        doc = store.get_document(doc_id)
+        if not doc:
+            raise HTTPException(404, "Document not found.")
+        try:
+            ids = services.chunk_ids(doc_id)
+            if ids:
+                services.delete_chunks(ids)
+        except services.MissingKeyError as error:
+            raise HTTPException(503, str(error))
+        except Exception as error:
+            store.log(
+                "document_delete_failed",
+                sources=[{"title": doc["filename"]}],
+                details={"doc_id": doc_id, "error": _error_text(error)},
+                user_email=user["email"],
+                status="failed",
+            )
+            raise HTTPException(502, f"Could not remove document vectors. {_error_text(error)}")
+        store.delete_document(doc_id)
+        store.log(
+            "document_deleted",
+            sources=[{"title": doc["filename"]}],
+            details={"doc_id": doc_id, "chunks_removed": len(ids)},
+            user_email=user["email"],
+            status="success",
+        )
+        return {"ok": True, "doc_id": doc_id, "filename": doc["filename"], "chunks_removed": len(ids)}
+
+    return await anyio.to_thread.run_sync(_delete, limiter=SLOW_REQUESTS)
+
+
 @app.get("/api/history")
 def history(thread_id: str | None = None, user: dict = Depends(require_user)):
     is_admin = user["role"] == "admin"
@@ -446,10 +500,72 @@ def history(thread_id: str | None = None, user: dict = Depends(require_user)):
     return {"thread_id": thread_id, "messages": messages}
 
 
+def _csv_cell(value) -> str:
+    text = config.redact(str(value if value is not None else ""))
+    if text and text[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + text
+    return text
+
+
 @app.get("/api/audit")
-def audit(limit: int = Query(100, ge=1, le=1000), user: dict = Depends(require_user)):
-    logs = store.audit_logs(limit, user_email=user["email"], is_admin=user["role"] == "admin")
+def audit(
+    limit: int = Query(100, ge=1, le=1000),
+    action: str | None = Query(default=None, max_length=64),
+    status: Literal["all", "success", "failed"] = "all",
+    search: str | None = Query(default=None, max_length=200),
+    user: dict = Depends(require_user),
+):
+    logs = store.audit_logs(
+        limit,
+        user_email=user["email"],
+        is_admin=user["role"] == "admin",
+        action=action,
+        status=status,
+        search=search,
+    )
     return {"logs": logs, "retention_days": AUDIT_RETENTION_DAYS}
+
+
+@app.get("/api/audit/export")
+def audit_export(
+    format: Literal["csv", "json"] = "csv",
+    limit: int = Query(500, ge=1, le=1000),
+    action: str | None = Query(default=None, max_length=64),
+    status: Literal["all", "success", "failed"] = "all",
+    search: str | None = Query(default=None, max_length=200),
+    user: dict = Depends(require_user),
+):
+    logs = store.audit_logs(
+        limit,
+        user_email=user["email"],
+        is_admin=user["role"] == "admin",
+        action=action,
+        status=status,
+        search=search,
+    )
+    if format == "json":
+        return JSONResponse(
+            {"logs": logs, "count": len(logs)},
+            headers={"Content-Disposition": 'attachment; filename="audit-logs.json"'},
+        )
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["timestamp", "action", "user_email", "thread_id", "query", "status", "details"])
+    for row in logs:
+        writer.writerow([
+            _csv_cell(row.get("timestamp")),
+            _csv_cell(row.get("action")),
+            _csv_cell(row.get("user_email")),
+            _csv_cell(row.get("thread_id")),
+            _csv_cell(row.get("query")),
+            _csv_cell(row.get("status")),
+            _csv_cell(row.get("details")),
+        ])
+    return Response(
+        content=buf.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="audit-logs.csv"'},
+    )
 
 
 # --- Overview, Incidents, Knowledge Base, Evidence, Workflow, Integrations, Settings ---
@@ -506,7 +622,7 @@ def _integrations_summary() -> list[dict]:
 def overview(user: dict = Depends(require_user)):
     incidents = store.list_incidents(limit=500)
     docs = store.list_documents()
-    runs = store.list_workflow_runs(limit=20)
+    runs = store.list_workflow_runs(limit=20, user_id=user["id"], is_admin=user["role"] == "admin")
     active = sum(1 for item in incidents if item["status"] != "Resolved")
     resolved = sum(1 for item in incidents if item["status"] == "Resolved")
     return {
@@ -560,7 +676,16 @@ def get_incident(incident_id: str, user: dict = Depends(require_user)):
     incident = store.get_incident(incident_id)
     if not incident:
         raise HTTPException(404, "Incident not found.")
-    runs = store.list_workflow_runs(limit=10, thread_id=incident["thread_id"]) if incident.get("thread_id") else []
+    runs = (
+        store.list_workflow_runs(
+            limit=10,
+            thread_id=incident["thread_id"],
+            user_id=user["id"],
+            is_admin=user["role"] == "admin",
+        )
+        if incident.get("thread_id")
+        else []
+    )
     return {"incident": incident, "runs": runs}
 
 
@@ -569,6 +694,8 @@ def update_incident(incident_id: str, body: IncidentUpdateRequest, user: dict = 
     existing = store.get_incident(incident_id)
     if not existing:
         raise HTTPException(404, "Incident not found.")
+    if user["role"] != "admin" and existing.get("owner_id") not in (None, user["id"]):
+        raise HTTPException(403, "Only the incident owner or an admin can update this incident.")
     updated = store.update_incident(
         incident_id,
         title=body.title.strip() if body.title else None,
@@ -579,6 +706,18 @@ def update_incident(incident_id: str, body: IncidentUpdateRequest, user: dict = 
     )
     store.log("incident_updated", thread_id=updated.get("thread_id"), details={"incident_id": incident_id, "status": updated["status"]}, user_email=user["email"])
     return {"incident": updated}
+
+
+@app.delete("/api/incidents/{incident_id}")
+def delete_incident(incident_id: str, user: dict = Depends(require_user)):
+    existing = store.get_incident(incident_id)
+    if not existing:
+        raise HTTPException(404, "Incident not found.")
+    if user["role"] != "admin" and existing.get("owner_id") not in (None, user["id"]):
+        raise HTTPException(403, "Only the incident owner or an admin can delete this incident.")
+    store.delete_incident(incident_id)
+    store.log("incident_deleted", query=existing["title"], details={"incident_id": incident_id}, user_email=user["email"])
+    return {"ok": True, "id": incident_id}
 
 
 class KBSearchRequest(BaseModel):
@@ -610,7 +749,7 @@ async def kb_search(body: KBSearchRequest, user: dict = Depends(require_user)):
 
 @app.get("/api/evidence")
 def evidence_explorer(filter: Literal["all", "runbooks", "web"] = "all", user: dict = Depends(require_user)):
-    runs = store.list_workflow_runs(limit=100)
+    runs = store.list_workflow_runs(limit=100, user_id=user["id"], is_admin=user["role"] == "admin")
     items = []
     for run in runs:
         for source in run["sources"]:
@@ -637,12 +776,23 @@ def evidence_explorer(filter: Literal["all", "runbooks", "web"] = "all", user: d
 
 @app.get("/api/workflow/runs")
 def workflow_runs(limit: int = Query(30, ge=1, le=200), user: dict = Depends(require_user)):
-    return {"runs": store.list_workflow_runs(limit=limit), "model": config.GEMINI_MODEL}
+    return {
+        "runs": store.list_workflow_runs(limit=limit, user_id=user["id"], is_admin=user["role"] == "admin"),
+        "model": config.GEMINI_MODEL,
+    }
 
 
 @app.get("/api/workflow/runs/{thread_id}")
 def workflow_run_detail(thread_id: str, user: dict = Depends(require_user)):
-    runs = store.list_workflow_runs(limit=20, thread_id=thread_id)
+    is_admin = user["role"] == "admin"
+    if not is_admin:
+        convo = store.get_conversation(thread_id)
+        if convo and convo.get("user_id") not in (None, user["id"]):
+            raise HTTPException(403, "Not allowed to view this workflow run.")
+        existing = store.list_workflow_runs(limit=1, thread_id=thread_id, is_admin=True)
+        if existing and existing[0].get("user_id") not in (None, user["id"]):
+            raise HTTPException(403, "Not allowed to view this workflow run.")
+    runs = store.list_workflow_runs(limit=20, thread_id=thread_id, user_id=user["id"], is_admin=is_admin)
     if not runs:
         raise HTTPException(404, "No workflow runs found for this thread.")
     return {"thread_id": thread_id, "runs": runs, "model": config.GEMINI_MODEL}
@@ -705,3 +855,53 @@ def update_settings(body: SettingsUpdateRequest, user: dict = Depends(require_us
     updated = store.save_user_settings(user["id"], body.show_verification_badges)
     store.log("settings_updated", details={"show_verification_badges": updated["show_verification_badges"]}, user_email=user["email"])
     return {"settings": updated}
+
+
+# --- Admin User Management APIs ---------------------------------------------
+
+class UserRoleUpdateRequest(BaseModel):
+    role: Literal["admin", "analyst"]
+
+
+@app.get("/api/users")
+def list_users(user: dict = Depends(require_admin)):
+    return {"users": store.list_users()}
+
+
+@app.patch("/api/users/{user_id}/role")
+def update_user_role(user_id: str, body: UserRoleUpdateRequest, admin: dict = Depends(require_admin)):
+    target = store.get_user_by_id(user_id)
+    if not target:
+        raise HTTPException(404, "User not found.")
+    if target["role"] == "admin" and body.role != "admin" and store.count_admins() <= 1:
+        raise HTTPException(400, "Cannot demote the last remaining admin account.")
+    store.set_user_role(user_id, body.role)
+    store.log(
+        "user_role_updated",
+        details={"target_email": target["email"], "role": body.role},
+        user_email=admin["email"],
+        status="success",
+    )
+    return {"user": store.get_user_by_id(user_id)}
+
+
+@app.post("/api/users/{user_id}/reset-link")
+def create_user_reset_link(user_id: str, admin: dict = Depends(require_admin)):
+    target = store.get_user_by_id(user_id)
+    if not target:
+        raise HTTPException(404, "User not found.")
+    raw, token_hash = auth.new_token()
+    expires_at = auth.future_iso(minutes=auth.RESET_TTL_MINUTES)
+    store.create_password_reset(token_hash, user_id, expires_at)
+    store.log(
+        "password_reset_link_created",
+        details={"target_email": target["email"], "ttl_minutes": auth.RESET_TTL_MINUTES},
+        user_email=admin["email"],
+        status="success",
+    )
+    return {
+        "email": target["email"],
+        "reset_path": f"/reset-password?token={raw}",
+        "expires_at": expires_at,
+        "ttl_minutes": auth.RESET_TTL_MINUTES,
+    }

@@ -84,7 +84,20 @@ async function api(path, options) {
     throw new Error("Sign in required.");
   }
   if (!res.ok) {
-    const detail = body && (typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail));
+    let detail = "";
+    if (body && typeof body.detail === "string") {
+      detail = body.detail;
+    } else if (body && Array.isArray(body.detail)) {
+      detail = body.detail
+        .map((item) => {
+          const field = Array.isArray(item?.loc) ? item.loc.filter((p) => p !== "body").join(".") : "";
+          const msg = item?.msg || "Invalid value";
+          return field ? `${field}: ${msg}` : msg;
+        })
+        .join("; ");
+    } else if (body && body.detail) {
+      detail = JSON.stringify(body.detail);
+    }
     throw new Error(detail || `Request failed (${res.status})`);
   }
   return body;
@@ -127,7 +140,15 @@ async function initWorkspace(activeKey, crumbLabel, rightNodes = []) {
   }
 
   const sidebar = el("aside", { class: "sidebar", "aria-label": "Workspace Navigation" },
-    el("a", { class: "sidebar-brand", href: "/overview" }, shieldLogo(24), "EIR Copilot"),
+    el("div", { class: "sidebar-top-row" },
+      el("a", { class: "sidebar-brand", href: "/overview" }, shieldLogo(24), "EIR Copilot"),
+      el("button", {
+        type: "button",
+        class: "btn ghost sm drawer-close",
+        "aria-label": "Close navigation menu",
+        text: "×",
+        onclick: () => shell.classList.remove("nav-open"),
+      })),
     el("nav", { class: "sidebar-nav" },
       ...NAV_ITEMS.map(([key, href, label, icon]) =>
         el("a", { href, class: key === activeKey ? "active" : null, "aria-current": key === activeKey ? "page" : null },

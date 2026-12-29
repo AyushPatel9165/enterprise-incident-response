@@ -24,6 +24,16 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Run regression tests
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies and run unittest suite
+        run: |
+          pip install -r requirements.txt
+          python -m unittest discover -s tests -v
+
       - name: Build the image
         run: |
           IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"

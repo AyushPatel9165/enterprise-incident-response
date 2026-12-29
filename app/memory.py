@@ -186,6 +186,12 @@ class Store:
         rows = self._run("SELECT id, name, email, role, created_at FROM users WHERE id = ?", (user_id,))
         return rows[0] if rows else None
 
+    def list_users(self) -> list[dict]:
+        return self._run("SELECT id, name, email, role, created_at FROM users ORDER BY created_at ASC")
+
+    def count_admins(self) -> int:
+        return int(self._run("SELECT COUNT(*) AS c FROM users WHERE role = 'admin'")[0]["c"])
+
     def set_user_role(self, user_id: str, role: str) -> None:
         self._run("UPDATE users SET role = ? WHERE id = ?", (role, user_id))
 
@@ -292,6 +298,9 @@ class Store:
     def list_documents(self) -> list[dict]:
         return self._run("SELECT * FROM documents ORDER BY uploaded_at DESC, filename")
 
+    def delete_document(self, doc_id: str) -> None:
+        self._run("DELETE FROM documents WHERE doc_id = ?", (doc_id,))
+
     # --- Incidents -----------------------------------------------------------
 
     def create_incident(
@@ -339,6 +348,9 @@ class Store:
         self._run(f"UPDATE incidents SET {set_sql} WHERE id = ?", params)
         return self.get_incident(incident_id)
 
+    def delete_incident(self, incident_id: str) -> None:
+        self._run("DELETE FROM incidents WHERE id = ?", (incident_id,))
+
     # --- Workflow runs (for Evidence Explorer & AI Workflow Monitoring) ------
 
     def record_workflow_run(
@@ -382,13 +394,23 @@ class Store:
         row["sources"] = json.loads(row["sources"])
         return row
 
-    def list_workflow_runs(self, limit: int = 50, thread_id: str | None = None) -> list[dict]:
+    def list_workflow_runs(
+        self,
+        limit: int = 50,
+        thread_id: str | None = None,
+        user_id: str | None = None,
+        is_admin: bool = True,
+    ) -> list[dict]:
+        clauses, params = [], []
         if thread_id:
-            rows = self._run(
-                "SELECT * FROM workflow_runs WHERE thread_id = ? ORDER BY id DESC LIMIT ?", (thread_id, limit)
-            )
-        else:
-            rows = self._run("SELECT * FROM workflow_runs ORDER BY id DESC LIMIT ?", (limit,))
+            clauses.append("thread_id = ?")
+            params.append(thread_id)
+        if not is_admin:
+            clauses.append("(user_id = ? OR user_id IS NULL)")
+            params.append(user_id)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.append(limit)
+        rows = self._run(f"SELECT * FROM workflow_runs {where} ORDER BY id DESC LIMIT ?", tuple(params))
         return [self._decode_run(r) for r in rows]
 
     # --- Audit log -----------------------------------------------------------
@@ -409,14 +431,32 @@ class Store:
             (now(), action, thread_id, query, json.dumps(sources or []), json.dumps(details or {}), user_email, status),
         )
 
-    def audit_logs(self, limit: int = 100, user_email: str | None = None, is_admin: bool = True) -> list[dict]:
-        if is_admin or not user_email:
-            rows = self._run("SELECT * FROM audit_logs ORDER BY id DESC LIMIT ?", (limit,))
-        else:
-            rows = self._run(
-                "SELECT * FROM audit_logs WHERE user_email = ? OR user_email IS NULL ORDER BY id DESC LIMIT ?",
-                (user_email, limit),
-            )
+    def audit_logs(
+        self,
+        limit: int = 100,
+        user_email: str | None = None,
+        is_admin: bool = True,
+        action: str | None = None,
+        status: str | None = None,
+        search: str | None = None,
+    ) -> list[dict]:
+        clauses, params = [], []
+        if not is_admin and user_email:
+            clauses.append("(user_email = ? OR user_email IS NULL)")
+            params.append(user_email)
+        if action and action != "all":
+            clauses.append("action = ?")
+            params.append(action)
+        if status and status != "all":
+            clauses.append("status = ?")
+            params.append(status)
+        if search and search.strip():
+            like = f"%{search.strip()}%"
+            clauses.append("(action LIKE ? OR COALESCE(query, '') LIKE ? OR COALESCE(user_email, '') LIKE ? OR COALESCE(thread_id, '') LIKE ?)")
+            params.extend([like, like, like, like])
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.append(limit)
+        rows = self._run(f"SELECT * FROM audit_logs {where} ORDER BY id DESC LIMIT ?", tuple(params))
         for row in rows:
             row["sources"] = json.loads(row["sources"])
             row["details"] = json.loads(row["details"])

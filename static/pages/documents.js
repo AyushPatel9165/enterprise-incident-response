@@ -28,18 +28,37 @@
     nsBadge.textContent = data.namespace || "runbooks";
     hint.textContent = `Supports PDF, TXT, MD, and DOCX up to ${data.max_upload_mb} MB per file. Processed server-side in an isolated extractor.`;
     if (!data.documents.length) {
-      tbody.replaceChildren(el("tr", {}, el("td", { colspan: "6", class: "muted u-3d1fcd", text: "No documents uploaded yet." })));
+      tbody.replaceChildren(el("tr", {}, el("td", { colspan: "7", class: "muted u-3d1fcd", text: "No documents uploaded yet." })));
       return;
     }
+    const isAdmin = user.role === "admin";
     tbody.replaceChildren(...data.documents.map((doc) => {
       const ext = doc.filename.includes(".") ? doc.filename.split(".").pop().toUpperCase() : "FILE";
+      const actionCell = isAdmin
+        ? el("button", {
+          type: "button",
+          class: "btn ghost sm",
+          text: "Delete",
+          onclick: async () => {
+            if (!window.confirm(`Delete "${doc.filename}" and its ${doc.chunks} Pinecone chunk(s)?`)) return;
+            try {
+              await api(`/api/documents/${encodeURIComponent(doc.doc_id)}`, { method: "DELETE" });
+              resultsEl.replaceChildren(el("div", { class: "alert success", text: `✓ Deleted ${doc.filename}` }));
+              await loadDocs();
+            } catch (err) {
+              resultsEl.replaceChildren(el("div", { class: "alert error", text: err.message }));
+            }
+          },
+        })
+        : el("span", { class: "muted small", text: "Admin only" });
       return el("tr", {},
         el("td", { class: "mono u-02a2d3", text: doc.filename }),
         el("td", { class: "mono muted", text: ext }),
         el("td", {}, el("span", { class: "pill ok", text: "Complete" })),
         el("td", { class: "mono muted", text: `${Math.max(1, Math.round(doc.size_bytes / 1024))} KB` }),
         el("td", { class: "mono", text: String(doc.chunks) }),
-        el("td", { class: "mono muted small", text: fmtDate(doc.uploaded_at) }));
+        el("td", { class: "mono muted small", text: fmtDate(doc.uploaded_at) }),
+        el("td", {}, actionCell));
     }));
   }
 

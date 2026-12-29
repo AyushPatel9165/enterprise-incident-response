@@ -62,16 +62,45 @@
     fullLink.href = inc.thread_id ? `/copilot?thread_id=${encodeURIComponent(inc.thread_id)}` : `/copilot?incident_id=${encodeURIComponent(inc.id)}`;
     queryInput.placeholder = `Ask Copilot about ${inc.id}…`;
 
-    const statusSelect = el("select", { class: "select u-30e741" },
+    const canEdit = user.role === "admin" || !inc.owner_id || inc.owner_id === user.id;
+    const actionErr = el("div", { class: "alert error u-87c136", hidden: true });
+    const statusSelect = el("select", { class: "select u-30e741", disabled: !canEdit },
       ...["Triage", "Investigating", "Contained", "Resolved"].map((s) => el("option", { value: s, selected: s === inc.status, text: s })));
     statusSelect.addEventListener("change", async () => {
-      await api(`/api/incidents/${encodeURIComponent(inc.id)}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: statusSelect.value }),
-      });
-      loadIncidents();
+      actionErr.hidden = true;
+      try {
+        await api(`/api/incidents/${encodeURIComponent(inc.id)}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status: statusSelect.value }),
+        });
+        loadIncidents();
+      } catch (err) {
+        statusSelect.value = inc.status;
+        actionErr.textContent = err.message;
+        actionErr.hidden = false;
+      }
     });
+
+    const deleteBtn = canEdit
+      ? el("button", {
+        type: "button",
+        class: "btn ghost sm",
+        text: "Delete",
+        onclick: async () => {
+          if (!window.confirm(`Delete incident ${inc.id} ("${inc.title}")?`)) return;
+          actionErr.hidden = true;
+          try {
+            await api(`/api/incidents/${encodeURIComponent(inc.id)}`, { method: "DELETE" });
+            selectedId = null;
+            loadIncidents();
+          } catch (err) {
+            actionErr.textContent = err.message;
+            actionErr.hidden = false;
+          }
+        },
+      })
+      : null;
 
     const timelineBox = el("div", { class: "card u-1b0f49" },
       el("h3", { class: "u-538e4e", text: "Investigation Timeline" }),
@@ -82,7 +111,9 @@
         el("span", { class: "mono text-primary u-eed0f8", text: inc.id }),
         el("div", { class: "u-015a5e", },
           el("span", { class: `pill ${fmtSeverityClass(inc.severity)}`, text: inc.severity }),
-          statusSelect)),
+          statusSelect,
+          deleteBtn)),
+      actionErr,
       el("h1", { class: "u-22ab60", text: inc.title }),
       el("p", { class: "muted small", text: `Owner: ${inc.owner_name || user.name} · Created: ${fmtDate(inc.created_at)} · Status: ${inc.status}` }),
       el("div", { class: "card u-1b0f49" },

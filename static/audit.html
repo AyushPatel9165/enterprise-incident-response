@@ -19,8 +19,34 @@
           </div>
           <div class="page-actions">
             <span id="audit-ret" class="pill">90 days retention</span>
-            <button type="button" id="audit-refresh" class="btn secondary sm">Refresh</button>
+            <a id="audit-export-csv" href="/api/audit/export?format=csv" class="btn secondary sm">Export CSV</a>
+            <a id="audit-export-json" href="/api/audit/export?format=json" class="btn secondary sm">Export JSON</a>
+            <button type="button" id="audit-refresh" class="btn primary sm">Refresh</button>
           </div>
+        </div>
+
+        <div class="filter-bar">
+          <input id="audit-search" class="input" type="search" placeholder="Search event, user, query, or thread ID…">
+          <select id="audit-action" class="select filter-select" aria-label="Filter by event action">
+            <option value="all">All events</option>
+            <option value="chat_query">chat_query</option>
+            <option value="document_upload">document_upload</option>
+            <option value="document_deleted">document_deleted</option>
+            <option value="kb_search">kb_search</option>
+            <option value="incident_created">incident_created</option>
+            <option value="incident_updated">incident_updated</option>
+            <option value="incident_deleted">incident_deleted</option>
+            <option value="user_login">user_login</option>
+            <option value="login_failed">login_failed</option>
+            <option value="user_register">user_register</option>
+            <option value="user_role_updated">user_role_updated</option>
+            <option value="password_reset_completed">password_reset_completed</option>
+          </select>
+          <select id="audit-status" class="select filter-select" aria-label="Filter by status">
+            <option value="all">All statuses</option>
+            <option value="success">Success</option>
+            <option value="failed">Failed</option>
+          </select>
         </div>
 
         <div class="table-wrap">
