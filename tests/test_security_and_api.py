@@ -3,9 +3,14 @@
 Run with: python -m unittest discover -s tests -v
 No live API keys are required (external AI/vector/search calls are mocked).
 """
+from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import importlib
+import json
 import os
+from pathlib import Path
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -17,13 +22,22 @@ from app import auth, graph, security, services
 class TestSecurityAndAPI(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
-        self._old_data_dir = os.environ.get("DATA_DIR")
+        self._env_backup = {
+            key: os.environ.get(key)
+            for key in ("DATA_DIR", "BACKUP_DIR", "METRICS_TOKEN", "SENTRY_DSN", "ALERT_WEBHOOK_URL")
+        }
         os.environ["DATA_DIR"] = self._tmp.name
+        os.environ["BACKUP_DIR"] = str(Path(self._tmp.name) / "backups")
+        os.environ.pop("METRICS_TOKEN", None)
+        os.environ.pop("SENTRY_DSN", None)
+        os.environ.pop("ALERT_WEBHOOK_URL", None)
         security.auth_limiter.reset()
 
-        from app import config, main
+        from app import backup, config, main, monitoring
 
         importlib.reload(config)
+        self.monitoring = importlib.reload(monitoring)
+        self.backup = importlib.reload(backup)
         self.main = importlib.reload(main)
         self.client = TestClient(self.main.app, base_url="http://localhost", follow_redirects=False)
 
@@ -35,10 +49,11 @@ class TestSecurityAndAPI(unittest.TestCase):
     def tearDown(self) -> None:
         self.client.close()
         security.auth_limiter.reset()
-        if self._old_data_dir is None:
-            os.environ.pop("DATA_DIR", None)
-        else:
-            os.environ["DATA_DIR"] = self._old_data_dir
+        for key, value in self._env_backup.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
         self._tmp.cleanup()
 
     def _register_analyst(self) -> dict:
@@ -244,6 +259,154 @@ class TestSecurityAndAPI(unittest.TestCase):
         r_an_csv = self.client.get("/api/audit/export", params={"format": "csv", "search": "CMD"})
         self.assertEqual(r_an_csv.status_code, 200)
         self.assertNotIn("CMD", r_an_csv.text)
+
+    def test_concurrent_incident_creation_unique_ids(self) -> None:
+        def _create(idx: int) -> str:
+            inc = self.main.store.create_incident(
+                title=f"Concurrent outage {idx}",
+                severity="High",
+                description="load test",
+                owner_name=self.admin_user["name"],
+                owner_id=self.admin_user["id"],
+            )
+            return inc["id"]
+
+        with ThreadPoolExecutor(max_workers=10) as pool:
+            ids = list(pool.map(_create, range(40)))
+        self.assertEqual(len(ids), 40)
+        self.assertEqual(len(set(ids)), 40)
+
+    def test_backup_create_verify_restore_and_prune(self) -> None:
+        self.client.post("/api/incidents", json={"title": "Backup Test Incident", "severity": "Medium"})
+        backup_dir = Path(self._tmp.name) / "backups"
+        db_path = Path(self._tmp.name) / "incident_response.db"
+
+        r1 = self.backup.create_backup(db_path, backup_dir, keep=2, verify_restore=True)
+        r2 = self.backup.create_backup(db_path, backup_dir, keep=2, verify_restore=True)
+        r3 = self.backup.create_backup(db_path, backup_dir, keep=2, verify_restore=True)
+        self.assertEqual(r1["integrity"], "ok")
+        self.assertTrue(r3["verified_restore"])
+        self.assertGreaterEqual(r3["counts"]["incidents"], 1)
+        self.assertEqual(r3["pruned"], 1)
+        remaining = list(backup_dir.glob("incident_response_*.db"))
+        self.assertEqual(len(remaining), 2)
+        self.assertTrue(r2["filename"] in {p.name for p in remaining})
+        self.assertTrue(r3["filename"] in {p.name for p in remaining})
+
+    def test_metrics_auth_and_prometheus_format(self) -> None:
+        # Admin can scrape /metrics.
+        r_admin = self.client.get("/metrics")
+        self.assertEqual(r_admin.status_code, 200)
+        self.assertEqual(r_admin.headers.get("cache-control"), "no-store")
+        body = r_admin.text
+        self.assertIn("eir_app_up 1", body)
+        self.assertIn("eir_http_requests_total", body)
+        self.assertIn("eir_http_request_duration_seconds_bucket", body)
+        self.assertIn('eir_auth_events_total{event="register"} 1', body)
+
+        # Analyst gets 403.
+        self._register_analyst()
+        self.assertEqual(self.client.get("/metrics").status_code, 403)
+
+        # Anonymous without token gets 401.
+        self.client.post("/api/auth/logout")
+        self.assertEqual(self.client.get("/metrics").status_code, 401)
+
+        # Bearer METRICS_TOKEN allows Prometheus scrape and rejects wrong tokens.
+        token = "unit-test-metrics-token-123456"
+        with patch.object(self.main.config, "METRICS_TOKEN", token):
+            r_bad = self.client.get("/metrics", headers={"Authorization": "Bearer wrong-token"})
+            self.assertEqual(r_bad.status_code, 401)
+            r_tok = self.client.get("/metrics", headers={"Authorization": f"Bearer {token}"})
+            self.assertEqual(r_tok.status_code, 200)
+            self.assertIn("eir_app_up 1", r_tok.text)
+
+    def test_monitoring_status_rbac_and_no_secret_leak(self) -> None:
+        fake_token = "super-secret-metrics-token-xyz"
+        fake_dsn = "https://publickey123@sentry.example.invalid/99"
+        fake_hook = "https://hooks.example.invalid/services/secret-webhook"
+        with patch.object(self.main.config, "METRICS_TOKEN", fake_token), \
+             patch.object(self.main.config, "SENTRY_DSN", fake_dsn), \
+             patch.object(self.main.config, "ALERT_WEBHOOK_URL", fake_hook):
+            r_admin = self.client.get("/api/monitoring/status")
+            self.assertEqual(r_admin.status_code, 200)
+            data = r_admin.json()
+            self.assertTrue(data["integrations"]["metrics_token_configured"])
+            self.assertTrue(data["integrations"]["sentry_configured"])
+            self.assertTrue(data["integrations"]["alert_webhook_configured"])
+            raw_text = json.dumps(data)
+            self.assertNotIn(fake_token, raw_text)
+            self.assertNotIn(fake_dsn, raw_text)
+            self.assertNotIn(fake_hook, raw_text)
+
+            self._register_analyst()
+            self.assertEqual(self.client.get("/api/monitoring/status").status_code, 403)
+
+    def test_alert_webhook_and_sentry_envelope_delivery(self) -> None:
+        received: list[tuple[str, dict[str, str], str]] = []
+
+        class _Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                body = self.rfile.read(length).decode("utf-8")
+                received.append((self.path, {k.lower(): v for k, v in self.headers.items()}, body))
+                self.send_response(200)
+                self.end_headers()
+
+            def log_message(self, format, *args):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), _Handler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            fake_secret = "AIzaSyFakeUnitTestSecret999"
+            with patch.object(self.main.config, "GEMINI_API_KEY", fake_secret):
+                sent1 = self.monitoring.send_alert(
+                    "Disk warning",
+                    f"Failure leaked {fake_secret}",
+                    level="warning",
+                    dedupe_key="unit_disk",
+                    cooldown_seconds=60,
+                    webhook_url=f"http://127.0.0.1:{port}/alert",
+                    async_send=False,
+                )
+                sent2 = self.monitoring.send_alert(
+                    "Disk warning",
+                    "Duplicate inside cooldown",
+                    level="warning",
+                    dedupe_key="unit_disk",
+                    cooldown_seconds=60,
+                    webhook_url=f"http://127.0.0.1:{port}/alert",
+                    async_send=False,
+                )
+                sentry_ok = self.monitoring.send_sentry_event(
+                    RuntimeError(f"boom {fake_secret}"),
+                    context={"route": "/api/chat", "key": fake_secret},
+                    dsn=f"http://testpub@127.0.0.1:{port}/42",
+                    async_send=False,
+                )
+            self.assertTrue(sent1)
+            self.assertFalse(sent2)
+            self.assertTrue(sentry_ok)
+            self.assertEqual(len(received), 2)
+
+            alert_path, _, alert_body = received[0]
+            self.assertEqual(alert_path, "/alert")
+            self.assertNotIn(fake_secret, alert_body)
+            self.assertIn("***", alert_body)
+
+            sentry_path, sentry_headers, sentry_body = received[1]
+            self.assertEqual(sentry_path, "/api/42/envelope/")
+            self.assertIn("sentry_key=testpub", sentry_headers.get("x-sentry-auth", ""))
+            lines = [ln for ln in sentry_body.splitlines() if ln.strip()]
+            self.assertEqual(len(lines), 3)
+            self.assertNotIn(fake_secret, lines[2])
+            self.assertIn("***", lines[2])
+        finally:
+            server.shutdown()
+            server.server_close()
 
 
 if __name__ == "__main__":

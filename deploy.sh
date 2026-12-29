@@ -13,6 +13,7 @@
 #   REMOTE_DIR   App directory holding .env on the Droplet (default: /opt/eir)
 #   ENV_FILE     Local .env file to upload only if remote .env does not exist yet (default: .env)
 #   CERT_EMAIL   Optional email for Let's Encrypt expiry notifications
+#   (In .env on the Droplet, optionally set METRICS_TOKEN, SENTRY_DSN, ALERT_WEBHOOK_URL, BACKUP_KEEP)
 
 set -euo pipefail
 
@@ -144,6 +145,14 @@ CRON
   "
 fi
 
+echo "==> Installing daily automated SQLite backup cron (/etc/cron.d/eir-backup)"
+ssh "${SSH_OPTS[@]}" "$TARGET" "set -euo pipefail
+  cat > /etc/cron.d/eir-backup <<'CRON'
+23 2 * * * root docker exec ${CONTAINER} python -m app.backup --backup-dir /srv/data/backups --keep 14 --verify-restore >> /var/log/eir-backup.log 2>&1
+CRON
+  chmod 644 /etc/cron.d/eir-backup
+"
+
 echo "==> Done: ${APP_URL}"
 echo ""
 echo "Firewall reminder (DigitalOcean Cloud Firewall — ufw alone does not cover Docker ports):"
@@ -152,3 +161,4 @@ if [[ "$MODE" != "http" ]]; then
   echo "  - Port 80 must stay reachable by Let's Encrypt for certificate issuance and renewal."
 fi
 echo "  - Keep SSH (port 22) reachable so the DigitalOcean Droplet Console keeps working."
+echo "  - Daily SQLite backups run via /etc/cron.d/eir-backup and log to /var/log/eir-backup.log."

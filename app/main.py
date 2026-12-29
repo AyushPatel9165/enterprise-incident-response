@@ -1,5 +1,6 @@
 """FastAPI backend for Enterprise Incident Response — Complete Platform (all 15 screens)."""
 import csv
+import hmac
 import io
 import logging
 import time
@@ -16,7 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app import auth, config, ingestion, security, services
+from app import auth, config, ingestion, monitoring, security, services
 from app.graph import build_graph, investigate, thread_config
 from app.memory import AUDIT_RETENTION_DAYS, KeyedLocks, Store
 
@@ -42,6 +43,37 @@ one_question_at_a_time = KeyedLocks()
 
 app = FastAPI(title="Enterprise Incident Response", version="2.0.0")
 app.add_middleware(security.SecurityMiddleware)
+
+
+@app.middleware("http")
+async def observe_requests(request: Request, call_next):
+    started = time.perf_counter()
+    status = 500
+    try:
+        response = await call_next(request)
+        status = response.status_code
+        return response
+    except Exception as exc:
+        logger.exception("Unhandled request error")
+        safe_path = request.scope.get("route").path if request.scope.get("route") else "unmatched"
+        monitoring.send_sentry_event(exc, context={"method": request.method, "path": safe_path})
+        monitoring.send_alert(
+            "Unhandled HTTP 500",
+            f"{request.method} {safe_path}: {type(exc).__name__}",
+            level="critical",
+            dedupe_key=f"http500:{request.method}:{safe_path}",
+        )
+        headers = dict(security.SECURITY_HEADERS)
+        if request.url.path.startswith("/api/") or request.url.path == "/metrics":
+            headers["Cache-Control"] = "no-store"
+        return JSONResponse({"detail": "Internal server error."}, status_code=500, headers=headers)
+    finally:
+        duration_s = time.perf_counter() - started
+        route = request.scope.get("route")
+        route_path = route.path if route is not None else "unmatched"
+        monitoring.metrics.record_http(request.method, route_path, status, duration_s)
+
+
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 _last_verified: dict[str, dict] = {}
@@ -193,6 +225,33 @@ def health():
     return {"status": "ok", "model": config.GEMINI_MODEL, "embedding_model": config.EMBEDDING_MODEL}
 
 
+@app.get("/metrics")
+def prometheus_metrics(request: Request):
+    auth_header = request.headers.get("authorization", "")
+    if config.METRICS_TOKEN and auth_header.startswith("Bearer "):
+        supplied = auth_header[7:].strip()
+        if hmac.compare_digest(supplied, config.METRICS_TOKEN):
+            return Response(
+                content=monitoring.metrics.render_prometheus(),
+                media_type="text/plain; version=0.0.4; charset=utf-8",
+                headers={"Cache-Control": "no-store"},
+            )
+        raise HTTPException(401, "Invalid metrics token.")
+    user = require_user(request)
+    if user["role"] != "admin":
+        raise HTTPException(403, "Admin role required.")
+    return Response(
+        content=monitoring.metrics.render_prometheus(),
+        media_type="text/plain; version=0.0.4; charset=utf-8",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get("/api/monitoring/status")
+def monitoring_status(user: dict = Depends(require_admin)):
+    return monitoring.status_snapshot(config.BACKUP_DIR)
+
+
 class RegisterRequest(BaseModel):
     name: str = Field(min_length=2, max_length=120)
     email: str = Field(min_length=3, max_length=254)
@@ -253,6 +312,7 @@ def auth_register(body: RegisterRequest, request: Request, response: Response):
 
     user = store.create_user(name, email, auth.hash_password(body.password), role)
     _set_session(response, request, user["id"])
+    monitoring.metrics.record_auth("register")
     store.log("user_register", details={"role": role, "first_user": is_first}, user_email=email, status="success")
     return {"user": user, "note": note}
 
@@ -265,10 +325,12 @@ def auth_login(body: LoginRequest, request: Request, response: Response):
     _check_rate_limit(f"login:{ip}:{email}", 10, 300)
     user = store.get_user_by_email(email)
     if not user or not auth.verify_password(body.password, user["password_hash"]):
+        monitoring.metrics.record_auth("login_failed")
         store.log("login_failed", user_email=email if auth.valid_email(email) else None, status="failed")
         raise HTTPException(401, "Invalid email or password.")
     _set_session(response, request, user["id"])
     safe_user = {k: user[k] for k in ("id", "name", "email", "role", "created_at")}
+    monitoring.metrics.record_auth("login_ok")
     store.log("user_login", user_email=email, status="success")
     return {"user": safe_user}
 
@@ -281,6 +343,7 @@ def auth_logout(request: Request, response: Response):
         store.delete_session(auth.hash_token(raw))
     response.delete_cookie(key=auth.SESSION_COOKIE, path="/")
     if user:
+        monitoring.metrics.record_auth("logout")
         store.log("user_logout", user_email=user["email"], status="success")
     return {"ok": True}
 
@@ -320,6 +383,7 @@ def auth_reset_password(body: ResetPasswordRequest, request: Request):
     store.mark_password_reset_used(token_hash)
     store.delete_user_sessions(record["user_id"])
     user = store.get_user_by_id(record["user_id"])
+    monitoring.metrics.record_auth("reset_ok")
     store.log("password_reset_completed", user_email=user["email"] if user else None, status="success")
     return {"ok": True, "message": "Password updated. Sign in with your new password."}
 
@@ -354,11 +418,20 @@ def _investigate(request: ChatRequest, user: dict) -> dict:
         raise HTTPException(429, str(error))
     except Exception as error:
         logger.exception("Investigation failed")
+        monitoring.metrics.record_chat("error", round((time.perf_counter() - started) * 1000))
+        monitoring.send_sentry_event(error, context={"route": "/api/chat", "thread_id": thread_id})
+        monitoring.send_alert(
+            "Chat investigation failed",
+            _error_text(error),
+            level="error",
+            dedupe_key="chat_failed",
+        )
         store.log("chat_failed", thread_id, message, details={"error": _error_text(error)}, user_email=user["email"], status="failed")
         raise HTTPException(502, f"Investigation failed. {_error_text(error)}")
 
     duration_ms = round((time.perf_counter() - started) * 1000)
     details = reply.additional_kwargs
+    monitoring.metrics.record_chat(details["evidence_source"], duration_ms)
     store.touch_conversation(thread_id, message, user["id"])
     if request.incident_id and store.get_incident(request.incident_id):
         store.update_incident(request.incident_id, thread_id=thread_id)
@@ -415,6 +488,7 @@ def _ingest(files: list[UploadFile], user: dict) -> dict:
             if len(data) > limit:
                 raise ValueError(f"File is larger than {config.MAX_UPLOAD_MB} MB.")
             info = ingestion.ingest_document(name, data, store)
+            monitoring.metrics.record_upload("ingested")
             store.log(
                 "document_upload",
                 sources=[{"title": name}],
@@ -424,9 +498,11 @@ def _ingest(files: list[UploadFile], user: dict) -> dict:
             )
             results.append({"filename": name, "status": "ingested", "chunks": info["chunks"]})
         except services.MissingKeyError as error:
+            monitoring.metrics.record_upload("failed")
             store.log("upload_failed", sources=[{"title": name}], details={"error": str(error)}, user_email=user["email"], status="failed")
             raise HTTPException(503, str(error))
         except Exception as error:
+            monitoring.metrics.record_upload("failed")
             logger.warning("Upload of %s failed: %s", name, error)
             store.log("upload_failed", sources=[{"title": name}], details={"error": _error_text(error)}, user_email=user["email"], status="failed")
             readable = isinstance(error, (ValueError, services.GeminiLimitError))

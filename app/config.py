@@ -36,11 +36,17 @@ MAX_UPLOAD_MB = int(_env("MAX_UPLOAD_MB", "10"))
 
 DATA_DIR = Path(_env("DATA_DIR", str(BASE_DIR / "data")))
 DATABASE_PATH = DATA_DIR / "incident_response.db"
+BACKUP_DIR = Path(_env("BACKUP_DIR", str(DATA_DIR / "backups")))
+BACKUP_KEEP = int(_env("BACKUP_KEEP", "14"))
+
+METRICS_TOKEN = _env("METRICS_TOKEN")
+SENTRY_DSN = _env("SENTRY_DSN")
+ALERT_WEBHOOK_URL = _env("ALERT_WEBHOOK_URL")
 
 
 def redact(text: str) -> str:
-    """Hide the API keys, in case an error message from a service repeats one."""
-    for key in (GEMINI_API_KEY, PINECONE_API_KEY, TAVILY_API_KEY):
+    """Hide API keys and monitoring secrets, in case an error message repeats one."""
+    for key in (GEMINI_API_KEY, PINECONE_API_KEY, TAVILY_API_KEY, METRICS_TOKEN, SENTRY_DSN, ALERT_WEBHOOK_URL):
         if len(key) >= 6:
             text = text.replace(key, "***")
     return text

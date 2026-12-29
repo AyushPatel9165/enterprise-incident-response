@@ -307,18 +307,28 @@ class Store:
         self, title: str, severity: str, description: str, owner_name: str, owner_id: str | None, thread_id: str | None = None
     ) -> dict:
         year = datetime.now(timezone.utc).year
-        count = int(self._run("SELECT COUNT(*) AS c FROM incidents")[0]["c"]) + 1
-        incident_id = f"INC-{year}-{count:04d}"
-        while self._run("SELECT 1 FROM incidents WHERE id = ?", (incident_id,)):
-            count += 1
-            incident_id = f"INC-{year}-{count:04d}"
+        prefix = f"INC-{year}-"
         ts = now()
-        self._run(
-            "INSERT INTO incidents (id, title, severity, status, description, owner_name, owner_id, thread_id, created_at, updated_at) "
-            "VALUES (?, ?, ?, 'Triage', ?, ?, ?, ?, ?, ?)",
-            (incident_id, title, severity, description, owner_name, owner_id, thread_id, ts, ts),
-        )
-        return self.get_incident(incident_id)
+        for _ in range(25):
+            try:
+                with self._lock, self._db:
+                    row = self._db.execute(
+                        "SELECT COALESCE(MAX(CAST(SUBSTR(id, ?) AS INTEGER)), 0) AS m "
+                        "FROM incidents WHERE id LIKE ?",
+                        (len(prefix) + 1, f"{prefix}%"),
+                    ).fetchone()
+                    seq = int(row["m"]) + 1
+                    incident_id = f"{prefix}{seq:04d}"
+                    self._db.execute(
+                        "INSERT INTO incidents (id, title, severity, status, description, owner_name, owner_id, thread_id, created_at, updated_at) "
+                        "VALUES (?, ?, ?, 'Triage', ?, ?, ?, ?, ?, ?)",
+                        (incident_id, title, severity, description, owner_name, owner_id, thread_id, ts, ts),
+                    )
+                    created = self._db.execute("SELECT * FROM incidents WHERE id = ?", (incident_id,)).fetchone()
+                    return dict(created)
+            except sqlite3.IntegrityError:
+                continue
+        raise RuntimeError("Could not allocate a unique incident ID after multiple retries.")
 
     def get_incident(self, incident_id: str) -> dict | None:
         rows = self._run("SELECT * FROM incidents WHERE id = ?", (incident_id,))
