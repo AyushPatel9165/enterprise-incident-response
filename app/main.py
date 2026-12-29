@@ -143,7 +143,7 @@ def _protected_page(request: Request, filename: str):
 
 # --- Public & workspace HTML routes (all 15 screens) ------------------------
 
-@app.get("/", include_in_schema=False)
+@app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
 def page_landing():
     return _public_page("index.html")
 
@@ -220,7 +220,7 @@ def page_settings(request: Request):
 
 # --- Public health & Auth APIs ----------------------------------------------
 
-@app.get("/api/health")
+@app.api_route("/api/health", methods=["GET", "HEAD"])
 def health():
     return {"status": "ok", "model": config.GEMINI_MODEL, "embedding_model": config.EMBEDDING_MODEL}
 

@@ -83,5 +83,7 @@ def hash_token(raw: str) -> str:
 
 
 def is_https(request) -> bool:
-    # Do not trust spoofed X-Forwarded-Proto unless behind a trusted HTTPS terminator.
-    return request.url.scheme == "https"
+    from app import security
+
+    client_host = request.client.host if request.client and request.client.host else None
+    return security.is_verified_https(request.headers, request.url.scheme, client_host)

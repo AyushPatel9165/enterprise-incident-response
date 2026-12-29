@@ -43,6 +43,15 @@ METRICS_TOKEN = _env("METRICS_TOKEN")
 SENTRY_DSN = _env("SENTRY_DSN")
 ALERT_WEBHOOK_URL = _env("ALERT_WEBHOOK_URL")
 
+TRUST_PROXY_HEADERS = _env("TRUST_PROXY_HEADERS", "false").lower() in ("1", "true", "yes", "on")
+TRUSTED_PROXY_IPS = tuple(item.strip() for item in _env("TRUSTED_PROXY_IPS").split(",") if item.strip())
+RENDER_EXTERNAL_HOSTNAME = _env("RENDER_EXTERNAL_HOSTNAME")
+TRUSTED_HOSTS = tuple(
+    item.strip()
+    for item in (*_env("TRUSTED_HOSTS").split(","), RENDER_EXTERNAL_HOSTNAME)
+    if item.strip()
+)
+
 
 def redact(text: str) -> str:
     """Hide API keys and monitoring secrets, in case an error message repeats one."""

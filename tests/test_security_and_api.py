@@ -24,18 +24,37 @@ class TestSecurityAndAPI(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self._env_backup = {
             key: os.environ.get(key)
-            for key in ("DATA_DIR", "BACKUP_DIR", "METRICS_TOKEN", "SENTRY_DSN", "ALERT_WEBHOOK_URL")
+            for key in (
+                "DATA_DIR",
+                "BACKUP_DIR",
+                "METRICS_TOKEN",
+                "SENTRY_DSN",
+                "ALERT_WEBHOOK_URL",
+                "TRUST_PROXY_HEADERS",
+                "TRUSTED_PROXY_IPS",
+                "TRUSTED_HOSTS",
+                "RENDER_EXTERNAL_HOSTNAME",
+            )
         }
         os.environ["DATA_DIR"] = self._tmp.name
         os.environ["BACKUP_DIR"] = str(Path(self._tmp.name) / "backups")
-        os.environ.pop("METRICS_TOKEN", None)
-        os.environ.pop("SENTRY_DSN", None)
-        os.environ.pop("ALERT_WEBHOOK_URL", None)
+        for key in (
+            "METRICS_TOKEN",
+            "SENTRY_DSN",
+            "ALERT_WEBHOOK_URL",
+            "TRUST_PROXY_HEADERS",
+            "TRUSTED_PROXY_IPS",
+            "TRUSTED_HOSTS",
+            "RENDER_EXTERNAL_HOSTNAME",
+        ):
+            os.environ.pop(key, None)
         security.auth_limiter.reset()
 
         from app import backup, config, main, monitoring
 
         importlib.reload(config)
+        importlib.reload(security)
+        importlib.reload(auth)
         self.monitoring = importlib.reload(monitoring)
         self.backup = importlib.reload(backup)
         self.main = importlib.reload(main)
@@ -407,6 +426,264 @@ class TestSecurityAndAPI(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
+
+    def test_render_trusted_proxy_https_and_secure_cookie(self) -> None:
+        with patch.object(self.main.config, "TRUST_PROXY_HEADERS", True), \
+             patch.object(self.main.config, "TRUSTED_PROXY_IPS", ()), \
+             patch.object(self.main.config, "TRUSTED_HOSTS", ("eir-prod.onrender.com",)):
+            r_health = self.client.get(
+                "/api/health",
+                headers={"Host": "eir-prod.onrender.com", "X-Forwarded-Proto": "https"},
+            )
+            self.assertEqual(r_health.status_code, 200)
+            self.assertEqual(r_health.headers.get("strict-transport-security"), security.HSTS_HEADER)
+
+            r_port = self.client.get(
+                "/api/health",
+                headers={"Host": "eir-prod.onrender.com:443", "X-Forwarded-Proto": "https"},
+            )
+            self.assertEqual(r_port.status_code, 200)
+            self.assertEqual(r_port.headers.get("strict-transport-security"), security.HSTS_HEADER)
+
+            r_login = self.client.post(
+                "/api/auth/login",
+                json=self.admin_creds,
+                headers={
+                    "Host": "eir-prod.onrender.com",
+                    "Origin": "https://eir-prod.onrender.com",
+                    "X-Forwarded-Proto": "https",
+                },
+            )
+            self.assertEqual(r_login.status_code, 200)
+            set_cookie = r_login.headers.get("set-cookie", "").lower()
+            self.assertIn("httponly", set_cookie)
+            self.assertIn("samesite=lax", set_cookie)
+            self.assertIn("secure", set_cookie)
+
+            # Default port 443 in Host matches Origin without explicit port.
+            r_login_port = self.client.post(
+                "/api/auth/login",
+                json=self.admin_creds,
+                headers={
+                    "Host": "eir-prod.onrender.com:443",
+                    "Origin": "https://eir-prod.onrender.com",
+                    "X-Forwarded-Proto": "https",
+                },
+            )
+            self.assertEqual(r_login_port.status_code, 200)
+
+    def test_proxy_invalid_hosts_and_wildcards_rejected(self) -> None:
+        with patch.object(self.main.config, "TRUST_PROXY_HEADERS", True), \
+             patch.object(self.main.config, "TRUSTED_PROXY_IPS", ()), \
+             patch.object(
+                 self.main.config,
+                 "TRUSTED_HOSTS",
+                 ("*.onrender.com", "*", "https://bad.example.com", "eir-prod.onrender.com"),
+             ):
+            for bad_host in (
+                "evil.com",
+                "other-app.onrender.com",
+                "bad.example.com",
+                "user@eir-prod.onrender.com",
+                "eir-prod.onrender.com:notaport",
+            ):
+                r = self.client.get(
+                    "/api/health",
+                    headers={"Host": bad_host, "X-Forwarded-Proto": "https"},
+                )
+                self.assertEqual(r.status_code, 403, f"Expected 403 for Host={bad_host!r}")
+                self.assertIn("This address is not allowed", r.json()["detail"])
+                self.assertNotIn("strict-transport-security", {k.lower() for k in r.headers})
+
+            r_head_evil = self.client.head(
+                "/",
+                headers={"Host": "evil.com", "X-Forwarded-Proto": "https"},
+            )
+            self.assertEqual(r_head_evil.status_code, 403)
+            self.assertNotIn("strict-transport-security", {k.lower() for k in r_head_evil.headers})
+
+            r_ok = self.client.get(
+                "/api/health",
+                headers={"Host": "eir-prod.onrender.com", "X-Forwarded-Proto": "https"},
+            )
+            self.assertEqual(r_ok.status_code, 200)
+
+    def test_render_external_hostname_env_and_head_health_probes(self) -> None:
+        from app import config, main
+
+        os.environ["RENDER_EXTERNAL_HOSTNAME"] = "enterprise-incident-response.onrender.com"
+        os.environ["TRUST_PROXY_HEADERS"] = "true"
+        importlib.reload(config)
+        importlib.reload(security)
+        importlib.reload(auth)
+        reloaded_main = importlib.reload(main)
+        with TestClient(reloaded_main.app, base_url="http://localhost", follow_redirects=False) as rc:
+            hdrs = {
+                "Host": "enterprise-incident-response.onrender.com",
+                "X-Forwarded-Proto": "https",
+            }
+            r_head_root = rc.head("/", headers=hdrs)
+            self.assertEqual(r_head_root.status_code, 200)
+            self.assertEqual(r_head_root.content, b"")
+            self.assertEqual(r_head_root.headers.get("strict-transport-security"), security.HSTS_HEADER)
+
+            r_head_health = rc.head("/api/health", headers=hdrs)
+            self.assertEqual(r_head_health.status_code, 200)
+            self.assertEqual(r_head_health.content, b"")
+            self.assertEqual(r_head_health.headers.get("strict-transport-security"), security.HSTS_HEADER)
+
+            r_get_root = rc.get("/", headers=hdrs)
+            self.assertEqual(r_get_root.status_code, 200)
+            self.assertEqual(r_get_root.headers.get("strict-transport-security"), security.HSTS_HEADER)
+
+            # Missing static icon returns 404 (not 403 host rejection).
+            r_fav = rc.get("/favicon.ico", headers=hdrs)
+            self.assertEqual(r_fav.status_code, 404)
+
+            # Local IP probe (e.g., Render/Docker internal health check) passes without HSTS.
+            r_local_head = rc.head("/", headers={"Host": "127.0.0.1:8000"})
+            self.assertEqual(r_local_head.status_code, 200)
+            self.assertNotIn("strict-transport-security", {k.lower() for k in r_local_head.headers})
+
+            # Unlisted host is still rejected on HEAD /.
+            r_bad_head = rc.head("/", headers={"Host": "evil.com", "X-Forwarded-Proto": "https"})
+            self.assertEqual(r_bad_head.status_code, 403)
+
+    def test_spoofed_forwarded_headers_and_proxy_ip_allowlist(self) -> None:
+        from types import SimpleNamespace
+        from starlette.datastructures import Headers
+
+        # 1. TRUST_PROXY_HEADERS=false ignores X-Forwarded-Proto even for an allowlisted host.
+        with patch.object(self.main.config, "TRUST_PROXY_HEADERS", False), \
+             patch.object(self.main.config, "TRUSTED_HOSTS", ("eir-prod.onrender.com",)):
+            r = self.client.get(
+                "/api/health",
+                headers={"Host": "eir-prod.onrender.com", "X-Forwarded-Proto": "https"},
+            )
+            self.assertEqual(r.status_code, 200)
+            self.assertNotIn("strict-transport-security", {k.lower() for k in r.headers})
+            r_login = self.client.post(
+                "/api/auth/login",
+                json=self.admin_creds,
+                headers={
+                    "Host": "eir-prod.onrender.com",
+                    "Origin": "http://eir-prod.onrender.com",
+                    "X-Forwarded-Proto": "https",
+                },
+            )
+            self.assertEqual(r_login.status_code, 200)
+            self.assertNotIn("secure", r_login.headers.get("set-cookie", "").lower())
+
+        # 2. Ambiguous or non-https X-Forwarded-Proto is rejected even when TRUST_PROXY_HEADERS=true.
+        with patch.object(self.main.config, "TRUST_PROXY_HEADERS", True), \
+             patch.object(self.main.config, "TRUSTED_PROXY_IPS", ()), \
+             patch.object(self.main.config, "TRUSTED_HOSTS", ("eir-prod.onrender.com",)):
+            for xfp in ("http", "https, http", "http, https", "javascript"):
+                r = self.client.get(
+                    "/api/health",
+                    headers={"Host": "eir-prod.onrender.com", "X-Forwarded-Proto": xfp},
+                )
+                self.assertEqual(r.status_code, 200)
+                self.assertNotIn("strict-transport-security", {k.lower() for k in r.headers}, f"xfp={xfp!r}")
+
+        # 3. TRUSTED_PROXY_IPS mismatch ignores forwarded headers; invalid CIDR fails closed.
+        with patch.object(self.main.config, "TRUST_PROXY_HEADERS", True), \
+             patch.object(self.main.config, "TRUSTED_PROXY_IPS", ("10.0.0.0/8",)), \
+             patch.object(self.main.config, "TRUSTED_HOSTS", ("eir-prod.onrender.com",)):
+            r_untrusted_peer = self.client.get(
+                "/api/health",
+                headers={"Host": "eir-prod.onrender.com", "X-Forwarded-Proto": "https"},
+            )
+            self.assertEqual(r_untrusted_peer.status_code, 200)
+            self.assertNotIn("strict-transport-security", {k.lower() for k in r_untrusted_peer.headers})
+
+            hdrs = Headers({"x-forwarded-proto": "https", "x-forwarded-for": "1.1.1.1, 203.0.113.9, 10.2.3.4"})
+            self.assertTrue(security.is_verified_https(hdrs, "http", "10.1.2.3"))
+            self.assertFalse(security.is_verified_https(hdrs, "http", "203.0.113.9"))
+
+            trusted_req = SimpleNamespace(client=SimpleNamespace(host="10.1.2.3"), headers=hdrs)
+            untrusted_req = SimpleNamespace(client=SimpleNamespace(host="203.0.113.9"), headers=hdrs)
+            self.assertEqual(security.client_ip(trusted_req), "203.0.113.9")
+            self.assertEqual(security.client_ip(untrusted_req), "203.0.113.9")
+
+            spoofed_req = SimpleNamespace(
+                client=SimpleNamespace(host="198.51.100.7"),
+                headers=Headers({"x-forwarded-for": "1.2.3.4"}),
+            )
+            self.assertEqual(security.client_ip(spoofed_req), "198.51.100.7")
+
+        with patch.object(self.main.config, "TRUST_PROXY_HEADERS", True), \
+             patch.object(self.main.config, "TRUSTED_PROXY_IPS", ("not-a-cidr",)), \
+             patch.object(self.main.config, "TRUSTED_HOSTS", ("eir-prod.onrender.com",)):
+            r_fail_closed = self.client.get(
+                "/api/health",
+                headers={"Host": "eir-prod.onrender.com", "X-Forwarded-Proto": "https"},
+            )
+            self.assertNotIn("strict-transport-security", {k.lower() for k in r_fail_closed.headers})
+
+        # 4. With empty TRUSTED_PROXY_IPS (single managed proxy), right-most XFF hop prevents spoofing.
+        with patch.object(self.main.config, "TRUST_PROXY_HEADERS", True), \
+             patch.object(self.main.config, "TRUSTED_PROXY_IPS", ()):
+            req = SimpleNamespace(
+                client=SimpleNamespace(host="10.0.0.1"),
+                headers=Headers({"x-forwarded-for": "1.1.1.1, 203.0.113.42"}),
+            )
+            self.assertEqual(security.client_ip(req), "203.0.113.42")
+
+    def test_csrf_origin_and_scheme_downgrade_blocked(self) -> None:
+        with patch.object(self.main.config, "TRUST_PROXY_HEADERS", True), \
+             patch.object(self.main.config, "TRUSTED_PROXY_IPS", ()), \
+             patch.object(self.main.config, "TRUSTED_HOSTS", ("eir-prod.onrender.com",)):
+            for bad_origin in (
+                "https://evil.com",
+                "https://other.onrender.com",
+                "null",
+                "http://eir-prod.onrender.com",
+                "https://eir-prod.onrender.com:8443",
+            ):
+                r = self.client.post(
+                    "/api/auth/login",
+                    json=self.admin_creds,
+                    headers={
+                        "Host": "eir-prod.onrender.com",
+                        "Origin": bad_origin,
+                        "X-Forwarded-Proto": "https",
+                    },
+                )
+                self.assertEqual(r.status_code, 403, f"Expected 403 for Origin={bad_origin!r}")
+                self.assertIn("other websites", r.json()["detail"])
+
+            r_ok = self.client.post(
+                "/api/auth/login",
+                json=self.admin_creds,
+                headers={
+                    "Host": "eir-prod.onrender.com",
+                    "Origin": "https://eir-prod.onrender.com",
+                    "X-Forwarded-Proto": "https",
+                },
+            )
+            self.assertEqual(r_ok.status_code, 200)
+
+    def test_localhost_http_dev_preserved(self) -> None:
+        for host in ("localhost", "127.0.0.1:8000"):
+            r = self.client.get("/api/health", headers={"Host": host})
+            self.assertEqual(r.status_code, 200)
+            self.assertNotIn("strict-transport-security", {k.lower() for k in r.headers})
+
+        r_login = self.client.post(
+            "/api/auth/login",
+            json=self.admin_creds,
+            headers={"Host": "localhost", "Origin": "http://localhost"},
+        )
+        self.assertEqual(r_login.status_code, 200)
+        self.assertNotIn("secure", r_login.headers.get("set-cookie", "").lower())
+
+        r_csrf = self.client.post(
+            "/api/auth/login",
+            json=self.admin_creds,
+            headers={"Host": "localhost", "Origin": "http://evil.com"},
+        )
+        self.assertEqual(r_csrf.status_code, 403)
 
 
 if __name__ == "__main__":
