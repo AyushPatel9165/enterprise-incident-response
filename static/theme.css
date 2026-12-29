@@ -461,6 +461,8 @@ table.data-table tr:last-child td { border-bottom: none; }
   .icc-col.left, .icc-col.right, .thread-pane { min-width: 0; border: none; border-bottom: 1px solid var(--border-subtle); }
   .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .page-content { padding: 16px; }
+  .page-actions { width: 100%; max-width: 100%; }
+  .u-cd8104 { width: 100%; min-width: 0; max-width: 100%; }
 }
 
 /* --- CSP-safe extracted layout helpers --- */
